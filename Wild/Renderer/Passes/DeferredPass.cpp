@@ -4,81 +4,16 @@
 #include "Renderer/Resources/LightTypes.hpp"
 #include "Renderer/Resources/Model.hpp"
 
+#include "Systems/FrustumCullingSystem.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
 namespace Wild
 {
     DeferredPass::DeferredPass()
     {
-        // TODO make scene storing via json parsing
-        engine.GetSceneManager()->AddScene("Main Scene", []() {
-            auto ecs = engine.GetECS();
-
-            glm::vec3 palmPositions[5] = {glm::vec3(16.251, -5.655, 20),
-                                          glm::vec3(-27.567, -6.976, -5.361),
-                                          glm::vec3(-25.417, -6.732, -24.320),
-                                          glm::vec3(4.529, -1.24, -7.303),
-                                          glm::vec3(-5.261, -3.097, 14.194)};
-
-            for (size_t i = 0; i < 5; i++)
-            {
-                auto entity = ecs->CreateEntity();
-                ecs->AddComponent<SceneObject>(entity);
-                auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
-                ecs->AddComponent<Model>(entity, "Assets/Models/palmtree/quiver_tree_02_2k.gltf", entity);
-                transform.SetScale(glm::vec3(10, 10, 10));
-                transform.SetPosition(palmPositions[i]);
-                transform.Name = "Palm tree";
-            }
-
-            {
-                auto entity = ecs->CreateEntity();
-                ecs->AddComponent<SceneObject>(entity);
-                auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
-                ecs->AddComponent<Model>(entity, "Assets/Models/ship/ship_pinnace_2k.gltf", entity);
-                transform.SetScale(glm::vec3(1.5, 1.5, 1.5));
-                transform.SetPosition(glm::vec3(70, -9, 40));
-                transform.Name = "Ship";
-            }
-
-            {
-                auto entity = ecs->CreateEntity();
-                auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
-                auto& light = ecs->AddComponent<PointLight>(entity);
-
-                transform.Name = std::string("Point light");
-
-                transform.SetPosition(glm::vec3(72.157, 5.284, 13.881));
-                light.position = transform.GetPosition();
-
-                light.colorIntensity = glm::vec4(glm::vec3(0.0, 0.6, 0.4), 1200.0f);
-            }
-
-            {
-                auto entity = ecs->CreateEntity();
-                auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
-                auto& light = ecs->AddComponent<PointLight>(entity);
-
-                transform.Name = std::string("Point light");
-
-                transform.SetPosition(glm::vec3(64.445, 5.685, 13.886));
-                light.position = transform.GetPosition();
-
-                light.colorIntensity = glm::vec4(glm::vec3(0.0, 0.8, 0.5), 1800.0f);
-            }
-
-            {
-                auto entity = ecs->CreateEntity();
-                auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
-                auto& light = ecs->AddComponent<PointLight>(entity);
-
-                transform.Name = std::string("Point light");
-
-                transform.SetPosition(glm::vec3(69.377, -5.387, 44.431));
-                light.position = transform.GetPosition();
-
-                light.colorIntensity = glm::vec4(glm::vec3(0.0, 0.8, 0.2), 5971.0f);
-            }
-        });
-
         engine.GetSceneManager()->AddScene("Bistro", []() {
             auto ecs = engine.GetECS();
             auto entity = ecs->CreateEntity();
@@ -86,9 +21,30 @@ namespace Wild
             auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
             ecs->AddComponent<Model>(entity, "Assets/Models/bistro/bistro/bistro.gltf", entity);
             transform.SetScale(glm::vec3(1, 1, 1));
-            transform.SetPosition(glm::vec3(70, 1, 70));
+            transform.SetPosition(glm::vec3(0, 1, 0));
             transform.SetRotation(glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
             transform.Name = "Bistro";
+        });
+
+        engine.GetSceneManager()->AddScene("Culling test", []() {
+            auto ecs = engine.GetECS();
+            for (size_t x = 0; x < 10; x++)
+            {
+                for (size_t y = 0; y < 10; y++)
+                {
+                    for (size_t z = 0; z < 10; z++)
+                    {
+                        auto entity = ecs->CreateEntity();
+                        ecs->AddComponent<SceneObject>(entity);
+                        auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
+                        ecs->AddComponent<Model>(entity, "Assets/Models/dragon/scene.gltf", entity);
+                        transform.SetScale(glm::vec3(15, 15, 15));
+                        transform.SetPosition(glm::vec3(x * 2, y * 2, z * 2));
+                        // transform.SetRotation(glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+                        transform.Name = "Damaged helmet" + std::to_string(x) + " " + std::to_string(y) + " " + std::to_string(z);
+                    }
+                }
+            }
         });
 
         engine.GetSceneManager()->AddScene("Sponza", []() {
@@ -98,75 +54,102 @@ namespace Wild
             auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
             ecs->AddComponent<Model>(entity, "Assets/Models/Sponza/glTF/Sponza.gltf", entity);
             transform.SetScale(glm::vec3(1, 1, 1));
-            transform.SetPosition(glm::vec3(70, 1, 70));
-            //transform.SetRotation(glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+            transform.SetPosition(glm::vec3(0, 1, 0));
+            // transform.SetRotation(glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
             transform.Name = "Sponza";
         });
 
+        engine.GetSceneManager()->AddScene("Bazaar", []() {
+            auto ecs = engine.GetECS();
+            auto entity = ecs->CreateEntity();
+            ecs->AddComponent<SceneObject>(entity);
+            auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
+            ecs->AddComponent<Model>(entity, "Assets/Models/bazaar/LV_Bazaar.gltf", entity);
+            transform.SetScale(glm::vec3(1, 1, 1));
+            transform.SetPosition(glm::vec3(0, 1, 0));
+            // transform.SetRotation(glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+            transform.Name = "Bazaar";
+        });
+
+        engine.GetSceneManager()->AddScene("Demo city", []() {
+            auto ecs = engine.GetECS();
+            auto entity = ecs->CreateEntity();
+            ecs->AddComponent<SceneObject>(entity);
+            auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
+            ecs->AddComponent<Model>(entity, "Assets/Models/Demo_City/Demo_City.gltf", entity);
+            transform.SetScale(glm::vec3(1, 1, 1));
+            transform.SetPosition(glm::vec3(0, 1, 0));
+            // transform.SetRotation(glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+            transform.Name = "Demo city";
+        });
+
         engine.GetSceneManager()->LoadScene("Sponza");
-
-        // Setup indirect rendering
-        D3D12_INDIRECT_ARGUMENT_DESC args[2] = {};
-        args[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
-        args[0].Constant.RootParameterIndex = 0;
-        args[0].Constant.DestOffsetIn32BitValues = 0;
-        args[0].Constant.Num32BitValuesToSet = 1;
-        args[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
-
-        D3D12_COMMAND_SIGNATURE_DESC signatureDesc = {};
-        signatureDesc.ByteStride = sizeof(IndirectCommand);
-        signatureDesc.NumArgumentDescs = 2;
-        signatureDesc.pArgumentDescs = args;
-
-        auto device = engine.GetGfxContext()->GetDevice();
-        // device->CreateCommandSignature(&signatureDesc, nullptr, IID_PPV_ARGS(&m_commandSignature));
-
-        // Frustum constant buffer
-        for (int i = 0; i < BACK_BUFFER_COUNT; i++)
-        {
-            BufferDesc desc{};
-            desc.size = sizeof(IndirectFrustum);
-            desc.usage = BufferUsage::Constant;
-            desc.access = MemoryAccess::CpuToGpu;
-            m_frustumBuffer[i] = std::make_unique<GPUBuffer>(desc);
-        }
     }
 
-    void DeferredPass::Update(const float dt) {}
-
-    void DeferredPass::IndirectPreparePass(Renderer& renderer, RenderGraph& rg) {}
-
-    void DeferredPass::Add(Renderer& renderer, RenderGraph& rg)
+    void DeferredPass::Update(const float dt)
     {
-        auto* passData = rg.AllocatePassData<DeferredPassData>();
-        auto* grassData = rg.GetPassData<DeferredPassData, RenderGrassData>();
+        const bool meshShaderPathAvailable = MeshShaderCullingPass::IsSupported();
+        const bool clusterDebugAvailable = SupportsClusterDebugView();
 
-        passData->albedoRoughnessTexture = grassData->albedoRoughnessTexture;
-        passData->normalMetallicTexture = grassData->normalMetallicTexture;
-        passData->emissiveTexture = grassData->emissiveTexture;
-        passData->depthTexture = grassData->depthTexture;
+        engine.GetImGui()->AddPanel("Geometry settings", [this, meshShaderPathAvailable, clusterDebugAvailable]() {
+            ImGui::BeginDisabled(!clusterDebugAvailable);
+            ImGui::Checkbox("Mesh cluster debug view", &m_meshletDebugView);
+            ImGui::EndDisabled();
 
+            if (!clusterDebugAvailable)
+            {
+                ImGui::TextUnformatted("This device builds no meshlets, there are no clusters to colour");
+                return;
+            }
+
+            if (!meshShaderPathAvailable)
+            {
+                ImGui::TextUnformatted("Mesh shaders unsupported, running the vertex path");
+                return;
+            }
+
+            ImGui::Checkbox("Force vertex path", &m_forceVertexPath);
+
+            ImGui::BeginDisabled(m_forceVertexPath);
+            ImGui::Checkbox("Use amplification shader", &m_meshShaderCulling.UseAmplificationShader());
+
+            ImGui::BeginDisabled(!m_meshShaderCulling.UseAmplificationShader());
+            ImGui::Checkbox("Freeze culling", &m_meshShaderCulling.FreezeCulling());
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+        });
+    }
+
+    bool DeferredPass::SupportsClusterDebugView() const
+    {
+        const auto& capabilities = engine.GetGfxContext()->GetCapabilities();
+        return capabilities.SupportsMeshShaders() && capabilities.CheckResourceBindingSupport(ResourceBindingSupport::Tier3);
+    }
+
+    void DeferredPass::DeferredVertexPass(Renderer& renderer, RenderGraph& rg)
+    {
         rg.AddPass<DeferredPassData>(
             "Deferred pass", PassType::Graphics, [&renderer, this](const DeferredPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.VertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DeferredVert.slang");
-                settings.ShaderState.FragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DeferredFrag.slang");
-                settings.DepthStencilState.DepthEnable = true;
+                settings.shaderState.vertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DeferredVert.slang");
+                settings.shaderState.fragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DeferredFrag.slang");
+                settings.depthStencilState.depthEnable = true;
 
                 // Setting up the input layout
-                settings.ShaderState.InputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
-                settings.ShaderState.InputLayout.emplace_back(
-                    InputElement("COLOR", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3)));
-                settings.ShaderState.InputLayout.emplace_back(
-                    InputElement("NORMAL", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3) * 2));
-                settings.ShaderState.InputLayout.emplace_back(
-                    InputElement("TEXCOORD", DXGI_FORMAT_R32G32_FLOAT, sizeof(glm::vec3) * 3));
-                settings.ShaderState.InputLayout.emplace_back(
-                    InputElement("TANGENT", DXGI_FORMAT_R32G32B32A32_FLOAT, sizeof(glm::vec3) * 3 + sizeof(glm::vec2)));
+                settings.shaderState.inputLayout.emplace_back(
+                    InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, offsetof(Vertex, position)));
+                settings.shaderState.inputLayout.emplace_back(
+                    InputElement("COLOR", DXGI_FORMAT_R32G32B32_FLOAT, offsetof(Vertex, color)));
+                settings.shaderState.inputLayout.emplace_back(
+                    InputElement("NORMAL", DXGI_FORMAT_R32G32B32_FLOAT, offsetof(Vertex, normal)));
+                settings.shaderState.inputLayout.emplace_back(
+                    InputElement("TEXCOORD", DXGI_FORMAT_R32G32_FLOAT, offsetof(Vertex, uv)));
+                settings.shaderState.inputLayout.emplace_back(
+                    InputElement("TANGENT", DXGI_FORMAT_R32G32B32A32_FLOAT, offsetof(Vertex, tangent)));
 
-                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM); // Albedo
+                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM);     // Albedo
                 settings.renderTargetsFormat.push_back(DXGI_FORMAT_R16G16B16A16_UNORM); // Normal
-                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM); // Emissive
+                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM);     // Emissive
 
                 std::vector<Uniform> uniforms;
                 Uniform rootConstant{0, 0, RootParams::RootResourceType::Constants, sizeof(DeferredRootConstants)};
@@ -184,6 +167,10 @@ namespace Wild
 
                 uniforms.emplace_back(bindlessUni);
 
+                Uniform sceneCameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
+                sceneCameraUni.visibility = D3D12_SHADER_VISIBILITY_VERTEX;
+                uniforms.emplace_back(sceneCameraUni);
+
                 Uniform staticSampler{0, 0, RootParams::RootResourceType::StaticSampler};
                 uniforms.emplace_back(staticSampler);
 
@@ -192,28 +179,30 @@ namespace Wild
                 // Rendering
                 auto ecs = engine.GetECS();
 
-                Camera* camera = GetActiveCamera();
+                const bool clusterDebug = m_meshletDebugView && SupportsClusterDebugView();
+
+                // Cull against the same view projection the vertex shader reads from the scene data buffer
+                const auto& visibleEntities =
+                    renderer.GetSystems().GetSystem<FrustumCullingSystem>().CullMeshComponents(GetSceneData().viewProjection);
 
                 list.SetPipelineState(pipeline);
                 list.BeginRender({passData.albedoRoughnessTexture, passData.normalMetallicTexture, passData.emissiveTexture},
                                  {ClearOperation::Store, ClearOperation::Store, ClearOperation::Store},
                                  {passData.depthTexture},
-                                 DSClearOperation::Store,
-                                 "Deferred pass");
+                                 DSClearOperation::Store);
 
-                auto meshes = ecs->GetRegistry().view<Transform, MeshComponent>();
-                for (auto&& [entity, trans, meshComponent] : meshes.each())
+                list.SetConstantBufferView(2, GetSceneDataAddress());
+
+                auto& registry = ecs->GetRegistry();
+                for (const Entity entity : visibleEntities)
                 {
-                    if (!meshComponent.mesh) continue;
+                    auto [trans, meshComponent] = registry.get<Transform, MeshComponent>(entity);
                     auto& mesh = *meshComponent.mesh;
 
                     m_rc = DeferredRootConstants{};
 
-                    if (camera)
-                    {
-                        m_rc.matrix = camera->GetProjection() * camera->GetView() * trans.GetWorldMatrix();
-                        m_rc.invMatrix = glm::transpose(glm::inverse(glm::mat3(trans.GetWorldMatrix())));
-                    }
+                    m_rc.model = trans.GetWorldMatrix();
+                    m_rc.invTransposeModel = glm::transpose(glm::inverse(glm::mat3(trans.GetWorldMatrix())));
 
                     auto material = mesh.GetMaterial();
                     if (material.m_albedo) m_rc.albedoView = material.m_albedo->GetSrv()->BindlessView();
@@ -224,6 +213,18 @@ namespace Wild
                         m_rc.roughnessMetallicView = material.m_roughnessMetallic->GetSrv()->BindlessView();
 
                     if (material.m_emissive) m_rc.emissiveView = material.m_emissive->GetSrv()->BindlessView();
+                    m_rc.baseColor = material.baseColor;
+
+                    if (clusterDebug && mesh.GetMeshlets())
+                    {
+                        const auto& meshlets = mesh.GetMeshlets()->GetMeshletData();
+                        if (meshlets.vertexMeshletIdBuffer)
+                        {
+                            meshlets.vertexMeshletIdBuffer->Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                            m_rc.vertexMeshletIdBufferView = meshlets.vertexMeshletIdBuffer->GetSRView()->View();
+                            m_rc.meshletDebugView = 1u;
+                        }
+                    }
 
                     list.SetRootConstant<DeferredRootConstants>(0, m_rc);
 
@@ -244,5 +245,30 @@ namespace Wild
 
                 list.EndRender();
             });
+    }
+
+    void DeferredPass::Add(Renderer& renderer, RenderGraph& rg)
+    {
+        const bool meshShaderPath = MeshShaderCullingPass::IsSupported() && !m_forceVertexPath;
+
+        // Passes execute in the order their data is allocated, so the early pass and HZB build are allocated first
+        if (meshShaderPath)
+        {
+            m_meshShaderCulling.SetMeshletDebugView(m_meshletDebugView && SupportsClusterDebugView());
+            m_meshShaderCulling.AddPrePasses(renderer, rg);
+        }
+
+        auto* passData = rg.AllocatePassData<DeferredPassData>();
+        auto* grassData = rg.GetPassData<DeferredPassData, RenderGrassData>();
+
+        passData->albedoRoughnessTexture = grassData->albedoRoughnessTexture;
+        passData->normalMetallicTexture = grassData->normalMetallicTexture;
+        passData->emissiveTexture = grassData->emissiveTexture;
+        passData->depthTexture = grassData->depthTexture;
+
+        if (meshShaderPath)
+            m_meshShaderCulling.AddGeometryPass(renderer, rg);
+        else
+            DeferredVertexPass(renderer, rg);
     }
 } // namespace Wild

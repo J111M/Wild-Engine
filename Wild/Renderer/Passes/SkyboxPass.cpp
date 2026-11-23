@@ -13,15 +13,6 @@ namespace Wild
         m_cubeVertexBuffer = std::make_unique<GPUBuffer>(desc);
         m_cubeVertexBuffer->CreateVertexBuffer<Vertex>(m_cube);
 
-        BufferDesc bufferDesc{};
-        bufferDesc.size = sizeof(CameraProjection);
-        bufferDesc.usage = BufferUsage::Constant;
-        bufferDesc.access = MemoryAccess::CpuToGpu;
-        for (int i = 0; i < BACK_BUFFER_COUNT; i++)
-        {
-            m_cameraProjection[i] = std::make_unique<GPUBuffer>(bufferDesc);
-        }
-
         // TODO remvoe skybox texture because it is wasted data
         // Initial equirectangular texture map used as skybox
         m_skyboxTexture = std::make_unique<Texture>(filePath, TextureType::SKYBOX, 0, DXGI_FORMAT_R32G32B32A32_FLOAT);
@@ -57,20 +48,7 @@ namespace Wild
 
     void SkyboxPass::Update(const float dt)
     {
-        auto context = engine.GetGfxContext();
         auto ecs = engine.GetECS();
-        Camera* camera = GetActiveCamera();
-
-        CameraProjection camData{};
-
-        if (camera)
-        {
-            camData.view = glm::mat4(glm::mat3(camera->GetView()));
-            camData.proj = camera->GetProjection();
-        }
-
-        int frameIndex = context->GetBackBufferIndex();
-        m_cameraProjection[frameIndex]->Allocate(&camData);
 
         engine.GetImGui()->AddPanel("Debug skybox", [this]() {
             int skyMode = m_debugSkyboxMode;
@@ -110,22 +88,22 @@ namespace Wild
         rg.AddPass<SkyboxPassData>(
             "Skybox pass", PassType::Graphics, [&renderer, this](const SkyboxPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.VertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/SkyboxVert.slang");
-                settings.ShaderState.FragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/SkyboxFrag.slang");
-                settings.DepthStencilState.DepthEnable = true;
-                settings.DepthStencilState.DepthWriteMask = DepthWriteMask::Zero;
-                settings.DepthStencilState.DepthFunc = ComparisonFunc::LessEqual;
-                settings.RasterizerState.CullMode = CullMode::None;
-                // settings.RasterizerState.WindingMode = WindingOrder::Clockwise;
+                settings.shaderState.vertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/SkyboxVert.slang");
+                settings.shaderState.fragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/SkyboxFrag.slang");
+                settings.depthStencilState.depthEnable = true;
+                settings.depthStencilState.depthWriteMask = DepthWriteMask::Zero;
+                settings.depthStencilState.depthFunc = ComparisonFunc::LessEqual;
+                settings.rasterizerState.cullMode = CullMode::None;
+                // settings.rasterizerState.windingMode = WindingOrder::Clockwise;
                 settings.renderTargetsFormat.push_back(passData.finalTexture->GetDesc().format);
 
                 // Setting up the input layout
-                settings.ShaderState.InputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("COLOR", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3)));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("NORMAL", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3) * 2));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("TEXCOORD", DXGI_FORMAT_R32G32_FLOAT, sizeof(glm::vec3) * 3));
 
                 // Uniforms
@@ -134,8 +112,8 @@ namespace Wild
                 Uniform rootConstant{0, 0, RootParams::RootResourceType::Constants, sizeof(SkyRootConstants)};
                 uniforms.emplace_back(rootConstant);
 
-                Uniform cameraBuffer{1, 0, RootParams::RootResourceType::ConstantBufferView};
-                uniforms.emplace_back(cameraBuffer);
+                Uniform sceneCameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
+                uniforms.emplace_back(sceneCameraUni);
 
                 {
                     Uniform bindless{0, 0, RootParams::RootResourceType::DescriptorTable};
@@ -165,11 +143,7 @@ namespace Wild
                 list.BeginRender({passData.finalTexture},
                                  {ClearOperation::Store},
                                  passData.depthTexture,
-                                 DSClearOperation::Store,
-                                 "Skybox pass");
-
-                auto context = engine.GetGfxContext();
-                int frameIndex = context->GetBackBufferIndex();
+                                 DSClearOperation::Store);
 
                 switch (m_debugSkyboxMode)
                 {
@@ -196,7 +170,7 @@ namespace Wild
 
                 list.SetRootConstant<SkyRootConstants>(0, m_skyRC);
 
-                list.SetConstantBufferView(1, m_cameraProjection[frameIndex].get());
+                list.SetConstantBufferView(1, GetSceneDataAddress());
 
                 // m_skyboxTexture->Transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 list.SetBindlessHeap(2);
@@ -259,25 +233,25 @@ namespace Wild
                     glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, -1.0f, 0.0f))};
 
                 PipelineStateSettings settings{};
-                settings.ShaderState.VertexShader =
+                settings.shaderState.vertexShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/ImageBasedLighting/CaptureIBLVert.slang");
-                settings.ShaderState.FragShader =
+                settings.shaderState.fragShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/ImageBasedLighting/CaptureIBLFrag.slang");
-                settings.DepthStencilState.DepthEnable = false;
-                settings.DepthStencilState.DepthWriteMask = DepthWriteMask::Zero;
-                settings.DepthStencilState.DepthFunc = ComparisonFunc::LessEqual;
-                settings.RasterizerState.CullMode = CullMode::None;
+                settings.depthStencilState.depthEnable = false;
+                settings.depthStencilState.depthWriteMask = DepthWriteMask::Zero;
+                settings.depthStencilState.depthFunc = ComparisonFunc::LessEqual;
+                settings.rasterizerState.cullMode = CullMode::None;
 
                 settings.renderTargetsFormat.push_back(DXGI_FORMAT_R16G16B16A16_FLOAT);
                 settings.depthFormat = DXGI_FORMAT_UNKNOWN;
 
                 // Setting up the input layout for cube
-                settings.ShaderState.InputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("COLOR", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3)));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("NORMAL", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3) * 2));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("TEXCOORD", DXGI_FORMAT_R32G32_FLOAT, sizeof(glm::vec3) * 3));
 
                 /// Generating cube map from equirectangular map since it is easier to sample from and less expensive
@@ -286,8 +260,8 @@ namespace Wild
                     /// Convolute cubemap
                     {
                         // Size of the cubemap face
-                        settings.RasterizerState.Viewport.size.x = 512;
-                        settings.RasterizerState.Viewport.size.y = 512;
+                        settings.rasterizerState.viewport.size.x = 512;
+                        settings.rasterizerState.viewport.size.y = 512;
 
                         // Uniforms
                         std::vector<Uniform> uniforms;
@@ -320,7 +294,6 @@ namespace Wild
                                              {ClearOperation::Store},
                                              nullptr,
                                              DSClearOperation::Store,
-                                             "IBL pass",
                                              face);
 
                             auto context = engine.GetGfxContext();
@@ -348,14 +321,14 @@ namespace Wild
                     }
                     else
                     {
-                        settings.ShaderState.VertexShader =
+                        settings.shaderState.vertexShader =
                             engine.GetShaderTracker()->GetOrCreateShader("Shaders/ImageBasedLighting/CaptureIBLVert.slang");
-                        settings.ShaderState.FragShader = engine.GetShaderTracker()->GetOrCreateShader(
+                        settings.shaderState.fragShader = engine.GetShaderTracker()->GetOrCreateShader(
                             "Shaders/ImageBasedLighting/GenerateIrradianceMapFrag.slang");
 
                         // Size of the cubemap face
-                        settings.RasterizerState.Viewport.size.x = 32;
-                        settings.RasterizerState.Viewport.size.y = 32;
+                        settings.rasterizerState.viewport.size.x = 32;
+                        settings.rasterizerState.viewport.size.y = 32;
 
                         // Uniforms
                         std::vector<Uniform> uniforms;
@@ -390,7 +363,6 @@ namespace Wild
                                              {ClearOperation::Store},
                                              nullptr,
                                              DSClearOperation::Store,
-                                             "Generate Irradiance map",
                                              face);
 
                             auto context = engine.GetGfxContext();
@@ -417,7 +389,7 @@ namespace Wild
                     /// BRDF look up table pass generated with compute
                     {
                         PipelineStateSettings computeSettings{};
-                        computeSettings.ShaderState.ComputeShader =
+                        computeSettings.shaderState.computeShader =
                             engine.GetShaderTracker()->GetOrCreateShader("Shaders/ImageBasedLighting/GenerateBrdfLut.slang");
 
                         std::vector<Uniform> uniforms;
@@ -451,7 +423,7 @@ namespace Wild
                     else
                     {
                         PipelineStateSettings computeSettings{};
-                        computeSettings.ShaderState.ComputeShader =
+                        computeSettings.shaderState.computeShader =
                             engine.GetShaderTracker()->GetOrCreateShader("Shaders/ImageBasedLighting/GenerateSpecularMap.slang");
 
                         std::vector<Uniform> uniforms;

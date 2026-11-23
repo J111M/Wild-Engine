@@ -6,11 +6,7 @@
 
 namespace Wild
 {
-    void ProbeDebugPass::Update(const float dt)
-    {
-        Camera* camera = GetActiveCamera();
-        if (camera) { m_rc.projView = camera->GetProjection() * camera->GetView(); }
-    }
+    void ProbeDebugPass::Update(const float dt) {}
 
     void ProbeDebugPass::Add(Renderer& renderer, RenderGraph& rg)
     {
@@ -31,7 +27,7 @@ namespace Wild
                 if (!drawProbes) return;
 
                 auto* probeSystem = renderer.GetSystems().TryGetSystem<ProbeSystem>();
-                if (!probeSystem || probeSystem->GetProbeCount() == 0) return;
+                if (!probeSystem || probeSystem->GetTotalProbeCount() == 0) return;
 
                 // The shader resolves the atlas straight from the descriptor heap
                 if (!engine.GetGfxContext()->GetCapabilities().CheckResourceBindingSupport(ResourceBindingSupport::Tier3))
@@ -72,12 +68,12 @@ namespace Wild
                 }
 
                 PipelineStateSettings settings{};
-                settings.ShaderState.VertexShader =
+                settings.shaderState.vertexShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/DebugTools/ProbeDebugVert.slang");
-                settings.ShaderState.FragShader =
+                settings.shaderState.fragShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/DebugTools/ProbeDebugFrag.slang");
 
-                settings.RasterizerState.CullMode = CullMode::Back;
+                settings.rasterizerState.cullMode = CullMode::Back;
                 settings.renderTargetsFormat.push_back(passData.targetTexture->GetDesc().format);
 
                 std::vector<Uniform> uniforms;
@@ -85,9 +81,9 @@ namespace Wild
                 Uniform rootConstant{0, 0, RootParams::RootResourceType::Constants, sizeof(ProbeDebugRootConstants)};
                 uniforms.emplace_back(rootConstant);
 
-                // Probe positions structured buffer, indexed with the instance id
-                Uniform probeBuffer{0, 0, RootParams::RootResourceType::ShaderResourceView};
-                uniforms.emplace_back(probeBuffer);
+                Uniform sceneCameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
+                sceneCameraUni.visibility = D3D12_SHADER_VISIBILITY_VERTEX;
+                uniforms.emplace_back(sceneCameraUni);
 
                 Uniform clampSampler{0, 0, RootParams::RootResourceType::StaticSampler};
                 clampSampler.samplerState.filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
@@ -103,6 +99,10 @@ namespace Wild
 
                 m_rc.probeDataView = ddgiData->probeDataView;
                 m_rc.irradianceExposure = irradianceExposure;
+                m_rc.probeScale = probeScale;
+
+                const int cascadeCount = static_cast<int>(probeSystem->GetCascadeCount());
+                m_rc.debugCascade = debugCascade >= cascadeCount ? cascadeCount - 1 : debugCascade;
 
                 // A graphics pass reads it, so the trace pass' NON_PIXEL_SHADER_RESOURCE is not enough
                 irradianceAtlas->Transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -112,13 +112,14 @@ namespace Wild
                 list.BeginRender({passData.targetTexture},
                                  {ClearOperation::Store},
                                  passData.depthTexture,
-                                 DSClearOperation::Store,
-                                 "Probe debug pass");
+                                 DSClearOperation::Store);
 
                 list.SetRootConstant<ProbeDebugRootConstants>(0, m_rc);
-                list.SetShaderResourceView(1, probeSystem->GetProbeBuffer().get());
+                list.SetConstantBufferView(1, GetSceneDataAddress());
 
-                list.GetList()->DrawInstanced(12 * 8 * 6, probeSystem->GetProbeCount(), 0, 0);
+                const uint32_t instanceCount =
+                    m_rc.debugCascade >= 0 ? probeSystem->GetProbesPerCascade() : probeSystem->GetTotalProbeCount();
+                list.GetList()->DrawInstanced(12 * 8 * 6, instanceCount, 0, 0);
 
                 list.EndRender();
             });

@@ -11,24 +11,11 @@ namespace Wild
     {
         {
             BufferDesc desc{};
-            desc.size = sizeof(CameraBuffer);
-            desc.usage = BufferUsage::Constant;
-            desc.access = MemoryAccess::CpuToGpu;
-            for (int i = 0; i < BACK_BUFFER_COUNT; i++)
-            {
-                m_cameraBuffer[i] = std::make_unique<GPUBuffer>(desc);
-            }
-        }
-
-        {
-            BufferDesc desc{};
             desc.size = sizeof(PBRData);
             desc.usage = BufferUsage::Constant;
             desc.access = MemoryAccess::CpuToGpu;
-            for (int i = 0; i < BACK_BUFFER_COUNT; i++)
-            {
-                m_pbrDataBuffer[i] = std::make_unique<GPUBuffer>(desc);
-            }
+            for (auto& buffer : m_pbrDataBuffer)
+                buffer = std::make_unique<GPUBuffer>(desc);
         }
 
         {
@@ -36,30 +23,16 @@ namespace Wild
             desc.size = sizeof(EnvironmentData);
             desc.usage = BufferUsage::Constant;
             desc.access = MemoryAccess::CpuToGpu;
-            m_environmentData = std::make_unique<GPUBuffer>(desc);
+            for (auto& buffer : m_environmentData)
+                buffer = std::make_unique<GPUBuffer>(desc);
         }
     }
 
     void PbrPass::Update(const float dt)
     {
-        auto context = engine.GetGfxContext();
         auto ecs = engine.GetECS();
 
         m_pbrData.numOfPointLights = engine.GetRenderer()->GetSystems().GetSystem<LightSystem>().GetPointLightCount();
-
-        Camera* camera = GetActiveCamera();
-
-        if (camera)
-        {
-            m_camData.inverseView = glm::inverse(camera->GetView());
-            m_camData.inverseProj = glm::inverse(camera->GetProjection());
-            m_camData.viewSpace = camera->GetProjection() * camera->GetView();
-            m_camData.cameraFar = camera->GetNearFar().y;
-            m_pbrData.cameraPosition = camera->GetPosition();
-        }
-
-        int frameIndex = context->GetBackBufferIndex();
-        m_cameraBuffer[frameIndex]->Allocate(&m_camData);
 
         engine.GetImGui()->AddPanel("Pbr settings", [this]() {
             const char* debugModes[] = {"None", "Albedo", "Normals", "Roughness", "Metallic", "AO", "Depth"};
@@ -77,7 +50,7 @@ namespace Wild
             break;
         }
 
-        m_pbrDataBuffer[frameIndex]->Allocate(&m_pbrData);
+        m_pbrDataBuffer.Get()->Allocate(&m_pbrData, sizeof(m_pbrData));
     }
 
     void PbrPass::Add(Renderer& renderer, RenderGraph& rg)
@@ -109,10 +82,10 @@ namespace Wild
             PassType::Graphics,
             [&renderer, deferredData, shadowMapData, ddgiData, this](const PbrPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.VertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/PbrVert.slang");
-                settings.ShaderState.FragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/PbrFrag.slang");
-                settings.DepthStencilState.DepthEnable = false;
-                settings.RasterizerState.WindingMode = WindingOrder::Clockwise;
+                settings.shaderState.vertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/PbrVert.slang");
+                settings.shaderState.fragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/PbrFrag.slang");
+                settings.depthStencilState.depthEnable = false;
+                settings.rasterizerState.windingMode = WindingOrder::Clockwise;
                 settings.renderTargetsFormat.push_back(passData.finalTexture->GetDesc().format);
 
                 std::vector<Uniform> uniforms;
@@ -121,10 +94,10 @@ namespace Wild
                 rootConstantUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
                 uniforms.emplace_back(rootConstantUni);
 
-                // Inverse camera buffer
-                Uniform invCameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
-                invCameraUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
-                uniforms.emplace_back(invCameraUni);
+                // Scene camera data
+                Uniform sceneCameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
+                sceneCameraUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
+                uniforms.emplace_back(sceneCameraUni);
 
                 Uniform pbrUni{2, 0, RootParams::RootResourceType::ConstantBufferView};
                 pbrUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -199,11 +172,12 @@ namespace Wild
                     envData.brdfView = renderer.brdfLut->GetSrv()->BindlessView();
                 }
 
-                m_environmentData->Allocate(&envData);
+                auto& environmentData = m_environmentData.Get();
+                environmentData->Allocate(&envData, sizeof(envData));
 
                 list.SetPipelineState(pipeline);
                 list.BeginRender(
-                    {passData.finalTexture}, {ClearOperation::Store}, nullptr, DSClearOperation::Store, "Pbr assembly pass");
+                    {passData.finalTexture}, {ClearOperation::Store}, nullptr, DSClearOperation::Store);
 
                 deferredData->albedoRoughnessTexture->Transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 deferredData->normalMetallicTexture->Transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -231,17 +205,14 @@ namespace Wild
 
                 list.SetRootConstant<PbrRootConstants>(0, m_rc);
 
-                auto context = engine.GetGfxContext();
-                int frameIndex = context->GetBackBufferIndex();
-
-                list.SetConstantBufferView(1, m_cameraBuffer[frameIndex].get());
-                list.SetConstantBufferView(2, m_pbrDataBuffer[frameIndex].get());
-                list.SetConstantBufferView(3, m_environmentData.get());
+                list.SetConstantBufferView(1, GetSceneDataAddress());
+                list.SetConstantBufferView(2, m_pbrDataBuffer.Get().get());
+                list.SetConstantBufferView(3, environmentData.get());
                 list.SetConstantBufferView(4, renderer.GetSystems().GetSystem<LightSystem>().GetPointLightBuffer().get());
                 list.SetConstantBufferView(5, shadowMapData->directLightBuffer.get());
                 list.SetBindlessHeap(6);
 
-                auto probeSystem = renderer.GetSystems().GetSystem<ProbeSystem>();
+                auto& probeSystem = renderer.GetSystems().GetSystem<ProbeSystem>();
                 list.SetShaderResourceView(7, probeSystem.GetProbeIrradianceBuffer().get());
 
                 list.GetList()->DrawInstanced(3, 1, 0, 0);

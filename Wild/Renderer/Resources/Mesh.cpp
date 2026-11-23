@@ -14,9 +14,15 @@ namespace Wild
             return;
         }
 
+        // If mesh shaders are supported create the data for the meshlets
+        if (engine.GetGfxContext()->GetCapabilities().SupportsMeshShaders())
+        {
+            m_meshlets = std::make_unique<Meshlets>(vertices, indices);
+        }
+
         {
             BufferDesc desc{};
-            desc.usage = BufferUsage::Vertex;
+            desc.usage = BufferUsage::Vertex | BufferUsage::ShaderRead;
             desc.access = MemoryAccess::GpuOnly;
 
             m_vertexBuffer = std::make_shared<GPUBuffer>(desc);
@@ -27,6 +33,7 @@ namespace Wild
         }
 
         if (indices.size() != 0) m_hasIndexBuffer = true;
+
         if (m_hasIndexBuffer)
         {
             BufferDesc desc{};
@@ -41,7 +48,11 @@ namespace Wild
 
         m_collisionPositions.reserve(vertices.size());
         for (const auto& vertex : vertices)
+        {
             m_collisionPositions.push_back(vertex.position);
+        }
+        m_boundingSphere = BoundingSphere::GenerateFromPoints(m_collisionPositions);
+
         m_collisionIndices = indices;
     }
 } // namespace Wild

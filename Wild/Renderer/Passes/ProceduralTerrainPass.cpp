@@ -16,12 +16,6 @@ namespace Wild
         terrainTextureBuffer.access = MemoryAccess::CpuToGpu;
         m_terrainTexturesCbv = std::make_unique<GPUBuffer>(terrainTextureBuffer);
 
-        BufferDesc cameraBufferDesc{};
-        cameraBufferDesc.size = sizeof(ProjViewCamera);
-        cameraBufferDesc.usage = BufferUsage::Constant;
-        cameraBufferDesc.access = MemoryAccess::CpuToGpu;
-        m_cameraCbv = std::make_unique<GPUBuffer>(cameraBufferDesc);
-
         // Load all terrain textures
         grassTexture = std::make_unique<Texture>("Assets/Textures/grass/Grass008_2K-JPG_Color.jpg");
         grassNormalTexture = std::make_unique<Texture>("Assets/Textures/grass/Grass008_2K-JPG_NormalDX.jpg");
@@ -60,7 +54,7 @@ namespace Wild
 
         m_terrainTexturesView.noiseBlendTexture = noiseBlendTexture->GetSrv()->BindlessView();
 
-        m_terrainTexturesCbv->Allocate(&m_terrainTexturesView);
+        m_terrainTexturesCbv->Allocate(&m_terrainTexturesView, sizeof(m_terrainTexturesView));
     }
 
     void ProceduralTerrainPass::Update(const float dt)
@@ -149,7 +143,7 @@ namespace Wild
                     }
 
                     PipelineStateSettings computeSettings{};
-                    computeSettings.ShaderState.ComputeShader =
+                    computeSettings.shaderState.computeShader =
                         engine.GetShaderTracker()->GetOrCreateShader("Shaders/ProceduralTerrainCompute.slang");
 
                     std::vector<Uniform> uniforms;
@@ -251,21 +245,21 @@ namespace Wild
             PassType::Graphics,
             [&renderer, heightMapData, this](DrawTerrainPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.VertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DrawTerrainVert.slang");
-                settings.ShaderState.FragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DrawTerrainFrag.slang");
-                settings.DepthStencilState.DepthEnable = true;
+                settings.shaderState.vertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DrawTerrainVert.slang");
+                settings.shaderState.fragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DrawTerrainFrag.slang");
+                settings.depthStencilState.depthEnable = true;
 
-                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM); // Albedo
+                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM);     // Albedo
                 settings.renderTargetsFormat.push_back(DXGI_FORMAT_R16G16B16A16_UNORM); // Normal
-                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM); // Emissive
+                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM);     // Emissive
 
                 // Setting up the input layout
-                settings.ShaderState.InputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("COLOR", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3)));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("NORMAL", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3) * 2));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("TEXCOORD", DXGI_FORMAT_R32G32_FLOAT, sizeof(glm::vec3) * 3));
 
                 std::vector<Uniform> uniforms;
@@ -275,8 +269,8 @@ namespace Wild
                 Uniform TextureViewBuffer{1, 0, RootParams::RootResourceType::ConstantBufferView};
                 uniforms.emplace_back(TextureViewBuffer);
 
-                Uniform projViewBuffer{2, 0, RootParams::RootResourceType::ConstantBufferView};
-                uniforms.emplace_back(projViewBuffer);
+                Uniform sceneCameraUni{2, 0, RootParams::RootResourceType::ConstantBufferView};
+                uniforms.emplace_back(sceneCameraUni);
 
                 Uniform bindlessUni{0, 0, RootParams::RootResourceType::DescriptorTable};
                 CD3DX12_DESCRIPTOR_RANGE srvRange{};
@@ -302,42 +296,34 @@ namespace Wild
                 auto& pipeline =
                     renderer.GetOrCreatePipeline("Draw terrain chunks pass", PipelineStateType::Graphics, settings, uniforms);
 
-                // Rendering
-                auto ecs = engine.GetECS();
-
-                Camera* camera = GetActiveCamera();
-
-                if (camera)
-                {
-                    m_pvc.m_viewProj = camera->GetProjection() * camera->GetView();
-                    m_cameraCbv->Allocate(&m_pvc);
-                }
-
+                // Always begin the pass so the G-buffer and depth get cleared, later passes store into these targets
                 list.SetPipelineState(pipeline);
                 list.BeginRender({passData.albedoRoughnessTexture, passData.normalMetallicTexture, passData.emissiveTexture},
                                  {ClearOperation::Clear, ClearOperation::Clear, ClearOperation::Clear},
                                  passData.depthTexture,
-                                 DSClearOperation::DepthClear,
-                                 "PCG pass");
+                                 DSClearOperation::DepthClear);
 
-                for (auto [entity, chunk, transform] : ecs->GetRegistry().view<TerrainChunk, Transform>().each())
+                if (m_pcgPassEnabled)
                 {
-                    if (camera)
+                    // Rendering
+                    auto ecs = engine.GetECS();
+
+                    for (auto [entity, chunk, transform] : ecs->GetRegistry().view<TerrainChunk, Transform>().each())
                     {
                         m_drc.worldMatix = transform.GetWorldMatrix();
                         m_drc.invModel = glm::transpose(glm::inverse(glm::mat3(transform.GetWorldMatrix())));
+
+                        m_drc.heightMapView = chunk.heightMap->GetSrv()->BindlessView();
+
+                        list.SetRootConstant<DrawTerrainRootConstants>(0, m_drc);
+                        list.SetConstantBufferView(1, m_terrainTexturesCbv.get());
+                        list.SetConstantBufferView(2, GetSceneDataAddress());
+                        list.SetBindlessHeap(3);
+
+                        list.GetList()->IASetVertexBuffers(0, 1, &m_terrainVertices->GetVBView()->View());
+                        list.GetList()->IASetIndexBuffer(&m_terrainIndices->GetIBView()->View());
+                        list.GetList()->DrawIndexedInstanced(m_drawCount, 1, 0, 0, 0);
                     }
-
-                    m_drc.heightMapView = chunk.heightMap->GetSrv()->BindlessView();
-
-                    list.SetRootConstant<DrawTerrainRootConstants>(0, m_drc);
-                    list.SetConstantBufferView(1, m_terrainTexturesCbv.get());
-                    list.SetConstantBufferView(2, m_cameraCbv.get());
-                    list.SetBindlessHeap(3);
-
-                    list.GetList()->IASetVertexBuffers(0, 1, &m_terrainVertices->GetVBView()->View());
-                    list.GetList()->IASetIndexBuffer(&m_terrainIndices->GetIBView()->View());
-                    list.GetList()->DrawIndexedInstanced(m_drawCount, 1, 0, 0, 0);
                 }
 
                 list.EndRender();

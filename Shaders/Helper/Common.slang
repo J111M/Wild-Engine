@@ -36,3 +36,6 @@ float remap(float value, float inMin, float inMax, float outMin, float outMax)
 {
     return outMin + (value - inMin) * (outMax - outMin) / (inMax - inMin);
 }
+
+static const uint MESHLET_DEBUG_DISABLED = 0xFFFFFFFFu;
+static const uint INVALID_HEAP_INDEX = 0xFFFFFFFFu;

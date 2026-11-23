@@ -2,10 +2,13 @@
 
 #include "Core/Transform.hpp"
 
+#include "Renderer/Resources/BoundingFrustum.hpp"
 #include "Renderer/Resources/Material.hpp"
+#include "Renderer/Resources/Meshlets.hpp"
 
-#include <glm/glm.hpp>
+#include <cfloat>
 #include <cstdint>
+#include <glm/glm.hpp>
 #include <memory>
 #include <vector>
 
@@ -38,10 +41,10 @@ namespace Wild
         uint32_t GetVertexCount() const { return m_vertexCount; }
         uint32_t GetDrawCount() const { return m_drawCount; }
 
-        // CPU-side copy of positions/indices, kept around (GPU buffers are upload-only)
-        // so physics colliders can build Jolt mesh/convex-hull shapes from the geometry.
         const std::vector<glm::vec3>& GetCollisionPositions() const { return m_collisionPositions; }
         const std::vector<uint32_t>& GetCollisionIndices() const { return m_collisionIndices; }
+
+        const BoundingSphere& GetBoundingSphere() const { return m_boundingSphere; }
 
         const Material& GetMaterial() const { return m_material; }
         void SetMaterial(Material& material) { m_material = material; }
@@ -57,6 +60,8 @@ namespace Wild
         uint32_t GetBlasIndex() const { return m_blasIndex; }
         uint32_t GetMeshInfoIndex() const { return m_meshInfoIndex; }
 
+        const Meshlets* GetMeshlets() const { return m_meshlets.get(); }
+
       private:
         std::shared_ptr<GPUBuffer> m_vertexBuffer;
         std::shared_ptr<GPUBuffer> m_indexBuffer;
@@ -70,8 +75,12 @@ namespace Wild
         std::vector<glm::vec3> m_collisionPositions;
         std::vector<uint32_t> m_collisionIndices;
 
+        BoundingSphere m_boundingSphere{};
+
         uint32_t m_blasIndex = UINT32_MAX;
         uint32_t m_meshInfoIndex = UINT32_MAX;
+
+        std::unique_ptr<Meshlets> m_meshlets;
     };
 
     // Mesh component for referencing copied entities

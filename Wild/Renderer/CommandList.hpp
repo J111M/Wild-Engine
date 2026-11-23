@@ -34,9 +34,9 @@ namespace Wild
         void SetPipelineState(const std::shared_ptr<PipelineState> pipeline);
 
         void BeginRender(const std::vector<Texture*>& renderTargets, const std::vector<ClearOperation>& clearRt,
-                         Texture* depthStencil, DSClearOperation clearDs, const std::string& passName = {},
+                         Texture* depthStencil, DSClearOperation clearDs,
                          std::optional<uint32_t> rtArrayIndex = std::nullopt);
-        void BeginRender(const std::string& passName = {});
+        void BeginRender();
 
         void EndRender();
 
@@ -49,6 +49,7 @@ namespace Wild
         template <typename rc> void SetRootConstant(uint32_t rootIndex, rc& rootConstant);
         void SetBindlessHeap(uint32_t rootIndex);
         void SetConstantBufferView(uint32_t rootIndex, GPUBuffer* buffer);
+        void SetConstantBufferView(uint32_t rootIndex, D3D12_GPU_VIRTUAL_ADDRESS address);
 
         void SetUnorderedAccessView(uint32_t rootIndex, GPUBuffer* buffer);
         void SetUnorderedAccessView(uint32_t rootIndex, Texture* texture, std::optional<uint32_t> index = std::nullopt);
@@ -65,7 +66,7 @@ namespace Wild
         void SetRenderTargets(const std::vector<Texture*>& renderTargets, Texture* depthStencil,
                               std::optional<uint32_t> rtArrayIndex = std::nullopt);
 
-        const bool CanPassExecute(const std::string& passName);
+        const bool CanPassExecute();
 
         uint32_t GetPassColor(std::string_view name);
 
@@ -73,6 +74,7 @@ namespace Wild
 
         // For raytracing features
         ComPtr<ID3D12GraphicsCommandList4> m_commandList4;
+        ComPtr<ID3D12GraphicsCommandList6> m_commandList6;
 
         ComPtr<ID3D12CommandAllocator> m_allocator;
 
@@ -92,13 +94,12 @@ namespace Wild
         switch (m_pipelineState->GetPassType())
         {
         case PipelineStateType::Graphics:
+        case PipelineStateType::MeshPipeline:
             m_commandList->SetGraphicsRoot32BitConstants(static_cast<UINT>(rootIndex), sizeof(rc) / 4, &rootConstant, 0);
             break;
         case PipelineStateType::Compute:
         case PipelineStateType::Raytracing:
             m_commandList->SetComputeRoot32BitConstants(static_cast<UINT>(rootIndex), sizeof(rc) / 4, &rootConstant, 0);
-            break;
-        case PipelineStateType::MeshPipeline:
             break;
         default:
             break;

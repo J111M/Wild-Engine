@@ -36,20 +36,13 @@ namespace Wild
             desc.size = sizeof(OceanRenderData);
             desc.usage = BufferUsage::Constant;
             desc.access = MemoryAccess::CpuToGpu;
-            m_oceanRenderDataBuffer = std::make_unique<GPUBuffer>(desc);
+            for (auto& buffer : m_oceanRenderDataBuffer)
+                buffer = std::make_unique<GPUBuffer>(desc);
         }
 
         GenerateOceanPlane(64);
 
-        m_oceanChunkSystem = std::make_unique<OceanChunkSystem>(63.80f, 17, -9);
-
-        {
-            BufferDesc desc{};
-            desc.size = sizeof(CameraBuffer);
-            desc.usage = BufferUsage::Constant;
-            desc.access = MemoryAccess::CpuToGpu;
-            m_cameraBuffer = std::make_unique<GPUBuffer>(desc);
-        }
+        // m_oceanChunkSystem = std::make_unique<OceanChunkSystem>(63.80f, 17, -9);
     }
 
     void OceanPass::Add(Renderer& renderer, RenderGraph& rg)
@@ -169,7 +162,7 @@ namespace Wild
             break;
         }
 
-        m_oceanRenderDataBuffer->Allocate(&m_oceanRenderData);
+        m_oceanRenderDataBuffer.Get()->Allocate(&m_oceanRenderData, sizeof(m_oceanRenderData));
     }
 
     void OceanPass::CalculateIntitialSpectrum(Renderer& renderer, RenderGraph& rg)
@@ -199,7 +192,7 @@ namespace Wild
                     m_gaussianDistribution->Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
                     PipelineStateSettings settings{};
-                    settings.ShaderState.ComputeShader =
+                    settings.shaderState.computeShader =
                         engine.GetShaderTracker()->GetOrCreateShader("Shaders/Ocean/InitialSpectrum.slang");
 
                     std::vector<Uniform> uniforms;
@@ -239,7 +232,7 @@ namespace Wild
                     auto& pipeline = renderer.GetOrCreatePipeline(
                         "Initial spectrum ocean pass", PipelineStateType::Compute, settings, uniforms);
                     list.SetPipelineState(pipeline);
-                    list.BeginRender("Initial spectrum ocean pass");
+                    list.BeginRender();
 
                     list.SetRootConstant<InitialSpectrumRootConstants>(0, m_initialSpectrumRC);
                     list.SetShaderResourceView(1, m_gaussianDistribution.get());
@@ -272,7 +265,7 @@ namespace Wild
                 if (m_recomputeInitialSpectrum)
                 {
                     PipelineStateSettings settings{};
-                    settings.ShaderState.ComputeShader =
+                    settings.shaderState.computeShader =
                         engine.GetShaderTracker()->GetOrCreateShader("Shaders/Ocean/ConjugateSpectrum.slang");
 
                     std::vector<Uniform> uniforms;
@@ -289,7 +282,7 @@ namespace Wild
                     auto& pipeline = renderer.GetOrCreatePipeline(
                         "Conjugate spectrum ocean pass", PipelineStateType::Compute, settings, uniforms);
                     list.SetPipelineState(pipeline);
-                    list.BeginRender("Conjugate spectrum ocean pass");
+                    list.BeginRender();
 
                     list.SetRootConstant<InitialSpectrumRootConstants>(0, m_initialSpectrumRC);
                     list.SetUnorderedAccessView(1, passData.conjugatedTexture);
@@ -329,7 +322,7 @@ namespace Wild
             PassType::Compute,
             [&renderer, conjugateSpectrumData, this](UpdateSpectrumPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.ComputeShader =
+                settings.shaderState.computeShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/Ocean/UpdateSpectrum.slang");
 
                 std::vector<Uniform> uniforms;
@@ -360,7 +353,7 @@ namespace Wild
                 auto& pipeline =
                     renderer.GetOrCreatePipeline("Update spectrum ocean pass", PipelineStateType::Compute, settings, uniforms);
                 list.SetPipelineState(pipeline);
-                list.BeginRender("Update spectrum ocean pass");
+                list.BeginRender();
 
                 m_updateSpectrumRC.h0TextureView = conjugateSpectrumData->conjugatedTexture->GetSrv()->BindlessView();
 
@@ -398,7 +391,7 @@ namespace Wild
             PassType::Compute,
             [&renderer, spectrumData, this](IFFTPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.ComputeShader =
+                settings.shaderState.computeShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/Ocean/InverseFFT.slang");
 
                 std::vector<Uniform> uniforms;
@@ -434,7 +427,7 @@ namespace Wild
                 // m_ifftRC.spectrumTextureView = spectrumData->spectrumTexture->GetSrv()->BindlessView();
 
                 list.SetPipelineState(pipeline);
-                list.BeginRender("Horizontal inverse FFT ocean pass");
+                list.BeginRender();
 
                 list.SetRootConstant<IFFTRootConstants>(0, m_ifftRC);
                 list.SetBindlessHeap(1);
@@ -454,7 +447,7 @@ namespace Wild
                 m_ifftRC.axisFlag = 1;
 
                 list.SetPipelineState(pipeline);
-                list.BeginRender("Vertical inverse FFT ocean pass");
+                list.BeginRender();
 
                 list.SetRootConstant<IFFTRootConstants>(0, m_ifftRC);
                 list.SetBindlessHeap(1);
@@ -505,7 +498,7 @@ namespace Wild
             PassType::Compute,
             [&renderer, fourierData, this](AssembleOceanPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.ComputeShader =
+                settings.shaderState.computeShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/Ocean/AssembleOcean.slang");
 
                 std::vector<Uniform> uniforms;
@@ -547,7 +540,7 @@ namespace Wild
                 m_assembleRC.fourierTextureView = fourierData->fourierTarget->GetSrv()->BindlessView();
 
                 list.SetPipelineState(pipeline);
-                list.BeginRender("Assemble ocean pass");
+                list.BeginRender();
 
                 list.SetRootConstant<AssembleOceanRootConstants>(0, m_assembleRC);
                 list.SetBindlessHeap(1);
@@ -577,7 +570,7 @@ namespace Wild
         rg.AddPass<FoamFilterPassData>(
             "Foam filter ocean pass", PassType::Compute, [&renderer, this](FoamFilterPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.ComputeShader =
+                settings.shaderState.computeShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/Ocean/FoamFilter.slang");
 
                 std::vector<Uniform> uniforms;
@@ -596,7 +589,7 @@ namespace Wild
                 // m_assembleRC.fourierTextureView = fourierData->fourierTarget->GetSrv()->BindlessView();
 
                 list.SetPipelineState(pipeline);
-                list.BeginRender("Foam filter ocean pass");
+                list.BeginRender();
 
                 list.SetUnorderedAccessView(0, passData.displacementTexture);
 
@@ -622,18 +615,18 @@ namespace Wild
             PassType::Graphics,
             [&renderer, fftOceanData, this](const OceanPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.VertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/OceanRenderVert.slang");
-                settings.ShaderState.FragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/OceanRenderFrag.slang");
-                settings.DepthStencilState.DepthEnable = true;
+                settings.shaderState.vertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/OceanRenderVert.slang");
+                settings.shaderState.fragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/OceanRenderFrag.slang");
+                settings.depthStencilState.depthEnable = true;
 
                 settings.renderTargetsFormat.push_back(passData.finalTexture->GetDesc().format);
 
-                settings.ShaderState.InputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("COLOR", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3)));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("NORMAL", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3) * 2));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("TEXCOORD", DXGI_FORMAT_R32G32_FLOAT, sizeof(glm::vec3) * 3));
 
                 std::vector<Uniform> uniforms;
@@ -641,8 +634,8 @@ namespace Wild
                 Uniform rootConstant{0, 0, RootParams::RootResourceType::Constants, sizeof(OceanRenderRootConstants)};
                 uniforms.emplace_back(rootConstant);
 
-                Uniform cameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
-                uniforms.emplace_back(cameraUni);
+                Uniform sceneCameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
+                uniforms.emplace_back(sceneCameraUni);
 
                 Uniform oceanDataUni{2, 0, RootParams::RootResourceType::ConstantBufferView};
                 uniforms.emplace_back(oceanDataUni);
@@ -679,58 +672,44 @@ namespace Wild
                 auto& pipeline =
                     renderer.GetOrCreatePipeline("Ocean render pass", PipelineStateType::Graphics, settings, uniforms);
 
-                // Rendering
-                auto ecs = engine.GetECS();
-
-                Camera* camera = GetActiveCamera();
-
-                OceanCameraData cameraData{};
-
-                if (camera)
-                {
-                    glm::vec3 camPos = camera->GetPosition();
-                    if (m_oceanChunkSystem) m_oceanChunkSystem->Update(camPos, camera->GetFrustum(), m_frustumCullingEnabled);
-
-                    cameraData.projViewMatrix = camera->GetProjection() * camera->GetView();
-                    cameraData.invModel = {}; // glm::transpose(glm::inverse(glm::mat3(transform.GetWorldMatrix())));
-
-                    m_oceanRC.cameraPosition = glm::vec4(camPos, 1.0f);
-                }
-
-                m_cameraBuffer->Allocate(&cameraData);
-
-                list.SetPipelineState(pipeline);
-                list.BeginRender({passData.finalTexture},
-                                 {ClearOperation::Store},
-                                 passData.depthTexture,
-                                 DSClearOperation::Store,
-                                 "Ocean render pass");
-
-                m_oceanRC.displacementMapView = fftOceanData->displacementTexture->GetSrv()->BindlessView();
-                m_oceanRC.slopeMapView = fftOceanData->slopeTexture->GetSrv()->BindlessView();
-                if (renderer.irradianceMap) { m_oceanRC.irradianceView = renderer.irradianceMap->GetSrv()->BindlessView(); }
-                if (renderer.specularMap) { m_oceanRC.specularView = renderer.specularMap->GetSrv()->BindlessView(); }
-
                 if (m_oceanChunkSystem)
                 {
-                    for (const auto& chunk : m_oceanChunkSystem->GetOceanChunks())
+                    // Rendering
+                    auto ecs = engine.GetECS();
+
+                    const SceneCameraData& sceneData = GetSceneData();
+                    m_oceanChunkSystem->Update(glm::vec3(sceneData.position), sceneData.frustum, m_frustumCullingEnabled);
+
+                    list.SetPipelineState(pipeline);
+                    list.BeginRender(
+                        {passData.finalTexture}, {ClearOperation::Store}, passData.depthTexture, DSClearOperation::Store);
+
+                    m_oceanRC.displacementMapView = fftOceanData->displacementTexture->GetSrv()->BindlessView();
+                    m_oceanRC.slopeMapView = fftOceanData->slopeTexture->GetSrv()->BindlessView();
+                    if (renderer.irradianceMap) { m_oceanRC.irradianceView = renderer.irradianceMap->GetSrv()->BindlessView(); }
+                    if (renderer.specularMap) { m_oceanRC.specularView = renderer.specularMap->GetSrv()->BindlessView(); }
+
+                    if (m_oceanChunkSystem)
                     {
-                        if (!chunk.isVisible) continue;
+                        for (const auto& chunk : m_oceanChunkSystem->GetOceanChunks())
+                        {
+                            if (!chunk.isVisible) continue;
 
-                        m_oceanRC.modelMatrix = ecs->GetComponent<Transform>(chunk.entity).GetWorldMatrix();
+                            m_oceanRC.modelMatrix = ecs->GetComponent<Transform>(chunk.entity).GetWorldMatrix();
 
-                        list.SetRootConstant<OceanRenderRootConstants>(0, m_oceanRC);
-                        list.SetConstantBufferView(1, m_cameraBuffer.get());
-                        list.SetConstantBufferView(2, m_oceanRenderDataBuffer.get());
-                        list.SetBindlessHeap(3);
+                            list.SetRootConstant<OceanRenderRootConstants>(0, m_oceanRC);
+                            list.SetConstantBufferView(1, GetSceneDataAddress());
+                            list.SetConstantBufferView(2, m_oceanRenderDataBuffer.Get().get());
+                            list.SetBindlessHeap(3);
 
-                        list.GetList()->IASetVertexBuffers(0, 1, &m_oceanVertices[chunk.lod]->GetVBView()->View());
-                        list.GetList()->IASetIndexBuffer(&m_oceanIndices[chunk.lod]->GetIBView()->View());
-                        list.GetList()->DrawIndexedInstanced(m_drawCount[chunk.lod], 1, 0, 0, 0);
+                            list.GetList()->IASetVertexBuffers(0, 1, &m_oceanVertices[chunk.lod]->GetVBView()->View());
+                            list.GetList()->IASetIndexBuffer(&m_oceanIndices[chunk.lod]->GetIBView()->View());
+                            list.GetList()->DrawIndexedInstanced(m_drawCount[chunk.lod], 1, 0, 0, 0);
+                        }
                     }
-                }
 
-                list.EndRender();
+                    list.EndRender();
+                }
             });
     }
 

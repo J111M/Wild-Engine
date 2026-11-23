@@ -25,19 +25,21 @@ namespace Wild
         }
         else
             WD_INFO("Raytracing features are not supported by the driver");
+
+        if (engine.GetGfxContext()->GetCapabilities().SupportsMeshShaders())
+        {
+            ThrowIfFailed(m_commandList->QueryInterface(IID_PPV_ARGS(&m_commandList6)));
+        }
     }
 
-    CommandList::~CommandList()
-    {
-        Close();
-
-        ResetList();
-    }
+    // Nothing to reset here: resetting the allocator is only valid once the GPU has finished with it, and the owner
+    // guarantees that before dropping the list (temporary lists wait on their submit, frame lists are flushed at shutdown)
+    CommandList::~CommandList() = default;
 
     void CommandList::ResetList()
     {
-        m_allocator->Reset();
-        m_commandList->Reset(m_allocator.Get(), nullptr);
+        ThrowIfFailed(m_allocator->Reset(), "Command allocator reset failed (is the GPU still using it?)");
+        ThrowIfFailed(m_commandList->Reset(m_allocator.Get(), nullptr), "Command list reset failed");
         m_pipelineState = nullptr;
         m_pipelineIsSet = false;
         m_commandListClosed = false;
@@ -47,7 +49,7 @@ namespace Wild
     {
         if (!m_commandListClosed)
         {
-            m_commandList->Close();
+            ThrowIfFailed(m_commandList->Close(), "Command list close failed (an invalid command was recorded)");
             m_commandListClosed = true;
         }
     }
@@ -83,17 +85,20 @@ namespace Wild
 
     void CommandList::SetConstantBufferView(uint32_t rootIndex, GPUBuffer* buffer)
     {
+        SetConstantBufferView(rootIndex, buffer->GetBuffer()->GetGPUVirtualAddress());
+    }
+
+    void CommandList::SetConstantBufferView(uint32_t rootIndex, D3D12_GPU_VIRTUAL_ADDRESS address)
+    {
         switch (m_pipelineState->GetPassType())
         {
         case PipelineStateType::Graphics:
         case PipelineStateType::MeshPipeline:
-            m_commandList->SetGraphicsRootConstantBufferView(static_cast<UINT>(rootIndex),
-                                                             buffer->GetBuffer()->GetGPUVirtualAddress());
+            m_commandList->SetGraphicsRootConstantBufferView(static_cast<UINT>(rootIndex), address);
             break;
         case PipelineStateType::Compute:
         case PipelineStateType::Raytracing:
-            m_commandList->SetComputeRootConstantBufferView(static_cast<UINT>(rootIndex),
-                                                            buffer->GetBuffer()->GetGPUVirtualAddress());
+            m_commandList->SetComputeRootConstantBufferView(static_cast<UINT>(rootIndex), address);
             break;
         }
     }
@@ -158,10 +163,9 @@ namespace Wild
     }
 
     void CommandList::BeginRender(const std::vector<Texture*>& renderTargets, const std::vector<ClearOperation>& clearRt,
-                                  Texture* depthStencil, DSClearOperation clearDs, const std::string& passName,
-                                  std::optional<uint32_t> rtArrayIndex)
+                                  Texture* depthStencil, DSClearOperation clearDs, std::optional<uint32_t> rtArrayIndex)
     {
-        if (!CanPassExecute(passName)) return;
+        if (!CanPassExecute()) return;
 
         m_frameInFlight = true;
         m_pipelineIsSet = false;
@@ -169,23 +173,24 @@ namespace Wild
         auto gfxContext = engine.GetGfxContext();
 
         // Debug event
+        const std::string& passName = m_pipelineState->GetPipelineSettings().pipelineName;
         std::wstring wstringPassName(passName.begin(), passName.end());
         PIXBeginEvent(m_commandList.Get(), static_cast<UINT32>(GetPassColor(passName)), wstringPassName.c_str());
-
-        m_commandList->SetGraphicsRootSignature(m_pipelineState->GetRootSignature().Get());
 
         ID3D12DescriptorHeap* heaps[] = {engine.GetGfxContext()->GetCbvSrvUavAllocator()->GetHeap().Get()};
         m_commandList->SetDescriptorHeaps(_countof(heaps), heaps);
 
+        m_commandList->SetGraphicsRootSignature(m_pipelineState->GetRootSignature().Get());
+
         auto settings = m_pipelineState->GetPipelineSettings();
 
         D3D12_VIEWPORT viewPort{};
-        if (settings.RasterizerState.Viewport.size.x > 0 && settings.RasterizerState.Viewport.size.y > 0)
+        if (settings.rasterizerState.viewport.size.x > 0 && settings.rasterizerState.viewport.size.y > 0)
         {
             viewPort.TopLeftX = 0.0f;
             viewPort.TopLeftY = 0.0f;
-            viewPort.Width = static_cast<FLOAT>(settings.RasterizerState.Viewport.size.x);
-            viewPort.Height = static_cast<FLOAT>(settings.RasterizerState.Viewport.size.y);
+            viewPort.Width = static_cast<FLOAT>(settings.rasterizerState.viewport.size.x);
+            viewPort.Height = static_cast<FLOAT>(settings.rasterizerState.viewport.size.y);
             viewPort.MinDepth = 0.0f;
             viewPort.MaxDepth = 1.0f;
         }
@@ -219,9 +224,9 @@ namespace Wild
         ClearDepthStencil(*depthStencil, clearDs);
     }
 
-    void CommandList::BeginRender(const std::string& passName)
+    void CommandList::BeginRender()
     {
-        if (!CanPassExecute(passName)) return;
+        if (!CanPassExecute()) return;
 
         if (m_pipelineState->GetPassType() != PipelineStateType::Compute &&
             m_pipelineState->GetPassType() != PipelineStateType::Raytracing)
@@ -231,16 +236,18 @@ namespace Wild
         }
 
         // Debug event
+        const std::string& passName = m_pipelineState->GetPipelineSettings().pipelineName;
         std::wstring wstringPassName(passName.begin(), passName.end());
         PIXBeginEvent(m_commandList.Get(), static_cast<UINT32>(GetPassColor(passName)), wstringPassName.c_str());
 
         m_frameInFlight = true;
         m_pipelineIsSet = false;
 
-        m_commandList->SetComputeRootSignature(m_pipelineState->GetRootSignature().Get());
-
+        // Heaps must be bound before a root signature that directly indexes them
         ID3D12DescriptorHeap* heaps[] = {engine.GetGfxContext()->GetCbvSrvUavAllocator()->GetHeap().Get()};
         m_commandList->SetDescriptorHeaps(1, heaps);
+
+        m_commandList->SetComputeRootSignature(m_pipelineState->GetRootSignature().Get());
     }
 
     void CommandList::EndRender()
@@ -290,6 +297,9 @@ namespace Wild
         case PipelineStateType::Compute:
             m_commandList->Dispatch(static_cast<UINT>(x), static_cast<UINT>(y), static_cast<UINT>(z));
             break;
+        case PipelineStateType::MeshPipeline:
+            m_commandList6->DispatchMesh(x, y, z);
+            break;
         case PipelineStateType::Raytracing:
             // Feature support is already checked before reaching this point
 
@@ -336,9 +346,9 @@ namespace Wild
         m_commandList->OMSetRenderTargets(numRenderTargets, handles.data(), FALSE, dsvHandle);
     }
 
-    const bool CommandList::CanPassExecute(const std::string& passName)
+    const bool CommandList::CanPassExecute()
     {
-        if (!m_pipelineIsSet)
+        if (!m_pipelineIsSet || !m_pipelineState)
         {
             WD_WARN("Invalid PSO or Root signature supplied pass will not execute.");
             return false;
@@ -346,7 +356,8 @@ namespace Wild
 
         if (m_frameInFlight)
         {
-            WD_WARN("A frame is already in flight on this commandlist call end render first in: %s", passName.c_str());
+            WD_WARN("A frame is already in flight on this commandlist call end render first in: %s",
+                    m_pipelineState->GetPipelineSettings().pipelineName.c_str());
             return false;
         }
 

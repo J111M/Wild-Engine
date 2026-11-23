@@ -25,7 +25,11 @@ namespace Wild
         m_filePath = filePath.parent_path().string() + "/";
         m_sourcePath = filePath.string();
 
-        fastgltf::Parser parser{};
+        // Assets that list an extension as required fail to parse unless it is enabled here
+        constexpr auto extensions = fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_lights_punctual |
+                                    fastgltf::Extensions::KHR_materials_unlit |
+                                    fastgltf::Extensions::KHR_materials_emissive_strength;
+        fastgltf::Parser parser{extensions};
 
         auto data = fastgltf::GltfDataBuffer::FromPath(filePath);
 
@@ -40,7 +44,7 @@ namespace Wild
         if (auto error = asset.error(); error != fastgltf::Error::None)
         {
             WD_WARN("Model could not be loaded: {}", filePath.string());
-            WD_WARN("Failed to read the buffer, parsing the JSON, or validating the data!");
+            WD_WARN("fastgltf error: {}", fastgltf::getErrorMessage(error));
             return;
         }
 
@@ -69,9 +73,9 @@ namespace Wild
 
         transform.SetFromMatrix(glm::make_mat4(matrix.data()));
 
-        // Recurse over child nodes
-        for (uint32_t node : node.children)
-            LoadNode(model, node, parent);
+        // Recurse over child nodes, they are parented to this node so its transform is applied to them
+        for (const auto childIndex : node.children)
+            LoadNode(model, static_cast<uint32_t>(childIndex), nodeEntity);
 
         if (!node.meshIndex.has_value())
         {
@@ -197,11 +201,18 @@ namespace Wild
                 auto colors = primitive.findAttribute("COLOR_0");
                 if (colors != primitive.attributes.end())
                 {
-
-                    fastgltf::iterateAccessorWithIndex<glm::vec4>(
-                        model, model.accessors[(*colors).accessorIndex], [&](glm::vec4 v, size_t index) {
+                    auto& colorAccessor = model.accessors[(*colors).accessorIndex];
+                    if (colorAccessor.type == fastgltf::AccessorType::Vec3)
+                    {
+                        fastgltf::iterateAccessorWithIndex<glm::vec3>(
+                            model, colorAccessor, [&](glm::vec3 v, size_t index) { vertexData[index].color = v; });
+                    }
+                    else
+                    {
+                        fastgltf::iterateAccessorWithIndex<glm::vec4>(model, colorAccessor, [&](glm::vec4 v, size_t index) {
                             vertexData[index].color = glm::vec3(v.x, v.y, v.z);
                         });
+                    }
                 }
             }
 
@@ -264,9 +275,14 @@ namespace Wild
 
     Material Model::LoadMaterials(fastgltf::Asset& model, fastgltf::Primitive& primitive)
     {
-        if (!primitive.materialIndex.has_value()) { WD_WARN("No material found."); }
-
         Material materials;
+
+        // Without a material the defaults are used, which renders as plain white
+        if (!primitive.materialIndex.has_value())
+        {
+            WD_WARN("No material found.");
+            return materials;
+        }
 
         auto& material = model.materials[primitive.materialIndex.value()];
 
@@ -277,8 +293,11 @@ namespace Wild
         materials.roughness = material.pbrData.roughnessFactor;
         materials.metallic = material.pbrData.metallicFactor;
         materials.emissiveStrength = material.emissiveStrength;
-        materials.emissiveFactor =
-            glm::vec3(material.emissiveFactor[0], material.emissiveFactor[1], material.emissiveFactor[2]);
+        materials.emissiveFactor = glm::vec3(material.emissiveFactor[0], material.emissiveFactor[1], material.emissiveFactor[2]);
+        materials.baseColor = glm::vec4(material.pbrData.baseColorFactor[0],
+                                        material.pbrData.baseColorFactor[1],
+                                        material.pbrData.baseColorFactor[2],
+                                        material.pbrData.baseColorFactor[3]);
 
         if (material.pbrData.baseColorTexture.has_value())
         {
@@ -402,6 +421,10 @@ namespace Wild
             infoDesc.emissiveFactor[2] = material.emissiveFactor.z;
             infoDesc.metallic = material.metallic;
             infoDesc.roughness = material.roughness;
+            infoDesc.baseColor[0] = material.baseColor.r;
+            infoDesc.baseColor[1] = material.baseColor.g;
+            infoDesc.baseColor[2] = material.baseColor.b;
+            infoDesc.baseColor[3] = material.baseColor.a;
 
             mesh.SetAccelerationData(blasIndex, as->AddMeshInfo(infoDesc));
         }

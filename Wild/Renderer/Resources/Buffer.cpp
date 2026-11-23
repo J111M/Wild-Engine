@@ -67,7 +67,7 @@ namespace Wild
         }
     }
 
-    void GPUBuffer::CreateIndexBuffer(const std::vector<uint32_t>& indices)
+    void GPUBuffer::CreateIndexBuffer(std::vector<uint32_t> indices)
     {
         auto gfxContext = engine.GetGfxContext();
         auto bufferAllocator = gfxContext->GetBufferAllocator();
@@ -85,6 +85,7 @@ namespace Wild
                                                                 D3D12_RESOURCE_STATE_GENERIC_READ,
                                                                 "Upload resource: " + m_desc.name);
 
+        // The index data is copied straight from the vector, it only has to live until the copy below finishes
         D3D12_SUBRESOURCE_DATA indexData = {};
         indexData.pData = indices.data();
         indexData.RowPitch = m_desc.size;
@@ -120,20 +121,35 @@ namespace Wild
     }
 
     // Allocate data
-    void GPUBuffer::Allocate(void* dataSrc, size_t size)
+    void GPUBuffer::Allocate(const void* dataSrc, size_t sizeInBytes)
     {
         Map();
-        WriteData(dataSrc, size);
+        WriteData(dataSrc, sizeInBytes);
         Unmap();
     }
 
     // Upload data straight to a GPU buffer
-    void GPUBuffer::UploadToGPU(void* dataSrc, size_t size)
+    void GPUBuffer::UploadToGPU(const void* dataSrc, size_t size)
     {
+        if (!m_resource)
+        {
+            WD_ERROR("UploadToGPU called on buffer '{}' that has no GPU resource.", m_desc.name);
+            return;
+        }
+
         auto gfxContext = engine.GetGfxContext();
         auto bufferAllocator = gfxContext->GetBufferAllocator();
 
-        size_t uploadSize = static_cast<size_t>(m_desc.size);
+        // Honour the requested size, but never copy more than the buffer holds
+        const size_t bufferSize = static_cast<size_t>(m_desc.size);
+        if (size > bufferSize)
+        {
+            WD_ERROR("UploadToGPU on buffer '{}': {} bytes requested but the buffer holds {}, clamping.",
+                     m_desc.name,
+                     size,
+                     bufferSize);
+        }
+        const size_t uploadSize = (size == 0) ? bufferSize : std::min(size, bufferSize);
 
         // Upload staging buffer
         AllocatedResource upload = bufferAllocator->AllocateRaw(D3D12_HEAP_TYPE_UPLOAD,
@@ -167,8 +183,8 @@ namespace Wild
 
     void GPUBuffer::Map(CD3DX12_RANGE* readRange)
     {
+        ThrowIfFailed(m_resource->Handle()->Map(0, readRange, &m_data), "Failed to map GPU buffer");
         m_dataIsMapped = true;
-        m_resource->Handle()->Map(0, readRange, &m_mappedData);
     }
 
     void GPUBuffer::Unmap()
@@ -177,23 +193,32 @@ namespace Wild
         {
             m_resource->Handle()->Unmap(0, nullptr);
             m_dataIsMapped = false;
-            m_mappedData = nullptr;
         }
+
+        // The pointer is invalidated once the buffer is unmapped
+        m_data = nullptr;
     }
 
-    // Writes straight into the mapped upload memory, the buffer has to be mapped by the caller
-    void GPUBuffer::WriteData(void* dataSrc, size_t size)
+    void GPUBuffer::WriteData(const void* dataSrc, size_t sizeInBytes)
     {
-        // TODO change to just use 1 standard instead of being able to overwrite it
-        if (size > 0) m_desc.size = size;
-
-        if (!m_dataIsMapped || !m_mappedData)
+        if (!m_dataIsMapped || !m_data)
         {
-            WD_ERROR("WriteData called on a buffer that is not mapped: {}", m_desc.name);
+            WD_ERROR("WriteData called on buffer '{}' that is not mapped.", m_desc.name);
             return;
         }
 
-        memcpy(m_mappedData, dataSrc, static_cast<size_t>(m_desc.size));
+        // m_desc.size is the allocated size and never changes, so a write can never run past the end of the buffer
+        const size_t bufferSize = static_cast<size_t>(m_desc.size);
+        if (sizeInBytes > bufferSize)
+        {
+            WD_ERROR("WriteData on buffer '{}': {} bytes requested but the buffer holds {}, clamping.",
+                     m_desc.name,
+                     sizeInBytes,
+                     bufferSize);
+            sizeInBytes = bufferSize;
+        }
+
+        memcpy(m_data, dataSrc, sizeInBytes);
     }
 
     std::shared_ptr<VertexBufferView> GPUBuffer::GetVBView() const
@@ -234,5 +259,17 @@ namespace Wild
 
         WD_WARN("Trying to access invalid shader resource view.");
         return nullptr;
+    }
+
+    void EnsureUploadBuffer(std::unique_ptr<GPUBuffer>& buffer, uint64_t size, const std::string& name)
+    {
+        if (buffer && buffer->GetSize() >= size) return;
+
+        BufferDesc desc{};
+        desc.size = size + size / 2;
+        desc.usage = BufferUsage::None;
+        desc.access = MemoryAccess::CpuToGpu;
+        desc.name = name;
+        buffer = std::make_unique<GPUBuffer>(desc);
     }
 } // namespace Wild

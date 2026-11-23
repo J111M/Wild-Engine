@@ -9,13 +9,13 @@ namespace Wild
     {
         auto device = engine.GetGfxContext()->GetDevice7();
 
-        if (!settings.ShaderState.rayTracingShader)
+        if (!settings.shaderState.rayTracingShader)
         {
-            WD_ERROR("Pipeline state {} doesn't contain a raytracing shader", settings.PipelineName);
+            WD_ERROR("Pipeline state {} doesn't contain a raytracing shader", settings.pipelineName);
             return;
         }
 
-        auto shader = settings.ShaderState.rayTracingShader;
+        auto shader = settings.shaderState.rayTracingShader;
 
         CD3DX12_STATE_OBJECT_DESC raytracingPipelineDesc{D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE};
 
@@ -88,7 +88,7 @@ namespace Wild
         m_rayGenSBT = std::make_unique<GPUBuffer>(rayGenDesc);
 
         m_rayGenSBT->Map();
-        m_rayGenSBT->WriteData(rayGenId);
+        m_rayGenSBT->WriteData(rayGenId, shaderIdSize);
         m_rayGenSBT->Unmap();
 
         // Miss table
@@ -114,7 +114,7 @@ namespace Wild
         m_missSBT = std::make_unique<GPUBuffer>(missDesc);
 
         m_missSBT->Map();
-        m_missSBT->WriteData(missData.data());
+        m_missSBT->WriteData(missData.data(), missData.size());
         m_missSBT->Unmap();
 
         // Combined hit group table
@@ -139,7 +139,7 @@ namespace Wild
         m_hitGroupSBT = std::make_unique<GPUBuffer>(hitGroupDesc);
 
         m_hitGroupSBT->Map();
-        m_hitGroupSBT->WriteData(hitGroupData.data());
+        m_hitGroupSBT->WriteData(hitGroupData.data(), hitGroupData.size());
         m_hitGroupSBT->Unmap();
 
         // Setup the dispatch description

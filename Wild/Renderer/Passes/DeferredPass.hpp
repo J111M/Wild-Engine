@@ -2,40 +2,23 @@
 
 #include "Renderer/RenderGraph/RenderGraph.hpp"
 #include "Renderer/Renderer.hpp"
+#include "Renderer/Passes/MeshShaderCullingPass.hpp"
 
 namespace Wild
 {
-    struct IndirectFrustum
-    {
-        // Normalized
-        glm::vec4 frustumPlanes[6];
-        uint32_t totalObjectCount;
-    };
-
-    struct InstanceData
-    {
-        uint32_t instanceIndex;
-        float lodBlend;
-    };
-
-    struct IndirectCommand
-    {
-        UINT drawID;
-        D3D12_DRAW_INDEXED_ARGUMENTS drawArgs;
-    };
-
-    struct IndirectRendering
-    {
-    };
-
     struct DeferredRootConstants
     {
-        glm::mat4 matrix{};
-        glm::mat4 invMatrix{};
+        glm::mat4 model{};
+        glm::mat4 invTransposeModel{};
         uint32_t albedoView{};
         uint32_t normalView{};
         uint32_t roughnessMetallicView{};
         uint32_t emissiveView{};
+
+        glm::vec4 baseColor{1.0f};
+
+        uint32_t vertexMeshletIdBufferView{};
+        uint32_t meshletDebugView{};
     };
 
     struct DeferredPassData
@@ -44,6 +27,11 @@ namespace Wild
         Texture* normalMetallicTexture;
         Texture* emissiveTexture;
         Texture* depthTexture;
+    };
+
+    // Same targets as the deferred pass, the late pass owns DeferredPassData so passes reading the G-buffer wait for it
+    struct DeferredEarlyPassData : DeferredPassData
+    {
     };
 
     class DeferredPass : public RenderFeature
@@ -55,11 +43,22 @@ namespace Wild
         virtual void Add(Renderer& renderer, RenderGraph& rg) override;
         virtual void Update(const float dt) override;
 
-        void IndirectPreparePass(Renderer& renderer, RenderGraph& rg);
+        void DeferredVertexPass(Renderer& renderer, RenderGraph& rg);
+
+        bool SupportsClusterDebugView() const;
 
       private:
         DeferredRootConstants m_rc;
         std::shared_ptr<PipelineState> m_pipeline{};
+
+        // Colours every mesh cluster by its meshlet id, works on both geometry paths
+        bool m_meshletDebugView = false;
+
+        // Runs the vertex path even when the device supports mesh shaders
+        bool m_forceVertexPath = false;
+
+        // Mesh shader geometry path with two phase occlusion culling, used when the device supports it
+        MeshShaderCullingPass m_meshShaderCulling;
 
         std::unique_ptr<Texture> m_texture;
 

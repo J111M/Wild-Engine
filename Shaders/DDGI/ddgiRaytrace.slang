@@ -1,6 +1,7 @@
 import DDGI.RayTracingUtils;
 import DDGI.DDGIProbeData;
 import DDGI.DDGITraceConstants;
+import DDGI.DDGISampling;
 
 struct RayPayload {
     float3 radiance;
@@ -38,11 +39,12 @@ struct MeshInstanceInfo {
 
     float3 emissiveFactor;
     float meshPadding;
+
+    float4 baseColor; // Linear base colour
 };
 
 StructuredBuffer<MeshInstanceInfo> meshTable : register(t1, space0);
 
-StructuredBuffer<float4> probes : register(t2, space0);
 StructuredBuffer<float4> probeIrradiance : register(t3, space0);
 
 struct ProbeRayData {
@@ -93,8 +95,13 @@ void RayGen() {
 
     uint rayIndex = DispatchRaysIndex().x;
     uint probeIndex = DispatchRaysIndex().y;
+    uint traceSlot = DispatchRaysIndex().z;
 
-    float3 probePosition = probes[probeIndex].xyz;
+    uint cascade = probeData.tracedCascades[traceSlot];
+    DDGICascadeData cascadeData = probeData.cascades[cascade];
+
+    int3 worldCell = probeData.GetWorldCellFromStorage(probeData.GetStorageCoord(probeIndex), cascadeData.newOriginCell.xyz);
+    float3 probePosition = float3(worldCell) * cascadeData.spacing.x;
     float3 randomDirection = GetRayDirection(rayIndex, probeData.raysPerProbe, probeData.randomRotation);
 
     RayDesc ray;
@@ -109,7 +116,7 @@ void RayGen() {
 
     TraceRay(tlas, RAY_FLAG_NONE, 0xFF, 0, 0, 0, ray, payload);
 
-    uint rayDataIndex = probeIndex * probeData.GetMaxRaysPerProbe() + rayIndex;
+    uint rayDataIndex = (traceSlot * probeData.GetProbesPerCascade() + probeIndex) * probeData.GetMaxRaysPerProbe() + rayIndex;
 
     float3 radiance = payload.radiance;
     bool invalidRadiance = any(isnan(radiance)) || any(isinf(radiance));
@@ -163,9 +170,16 @@ void ClosestHit(inout RayPayload payload, BuiltInTriangleIntersectionAttributes 
         return;
     }
 
+    float3 c0 = asfloat(vb.Load3(v0 + VOFS_COLOR));
+    float3 c1 = asfloat(vb.Load3(v1 + VOFS_COLOR));
+    float3 c2 = asfloat(vb.Load3(v2 + VOFS_COLOR));
+    float3 vertexColor = c0 * b.x + c1 * b.y + c2 * b.z;
+
+    // Same as the deferred pass, the texture is multiplied by the material and vertex colour, which are already linear
     float3 albedo = (mesh.albedoView != 0)
         ? pow(textures[NonUniformResourceIndex(mesh.albedoView)].SampleLevel(linearSampler, uv, 0).rgb, 2.2f)
         : float3(1, 1, 1);
+    albedo *= max(mesh.baseColor.rgb * vertexColor, 0.0f);
 
     float3 emissive = (mesh.emissiveView != 0)
         ? pow(textures[NonUniformResourceIndex(mesh.emissiveView)].SampleLevel(linearSampler, uv, 0).rgb, 2.2f)
@@ -204,7 +218,7 @@ void ClosestHit(inout RayPayload payload, BuiltInTriangleIntersectionAttributes 
     }
 
     radiance += DiffuseBRDF(min(albedo, float3(0.9f))) *
-                SampleDDGIIrradiance(probeData, linearSamplerClamp, hitPos, normalWS, WorldRayDirection());
+                SampleDDGIIrradiance(probeData, linearSamplerClamp, hitPos, normalWS, -WorldRayDirection()).rgb;
 
     payload.radiance = radiance;
     payload.hitDistance = RayTCurrent();

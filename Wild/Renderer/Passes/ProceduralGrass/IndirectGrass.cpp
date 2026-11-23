@@ -1,8 +1,6 @@
 #include "Renderer/Passes/ProceduralGrass/IndirectGrass.hpp"
 #include "Renderer/Passes/ProceduralTerrainPass.hpp"
 
-#include <glm/gtc/matrix_access.hpp>
-
 namespace Wild
 {
     IndirectGrass::IndirectGrass()
@@ -41,16 +39,6 @@ namespace Wild
             m_instanceCountBuffer[i] = std::make_unique<GPUBuffer>(desc);
         }
 
-        // Frustum constant buffer
-        for (int i = 0; i < BACK_BUFFER_COUNT; i++)
-        {
-            BufferDesc desc{};
-            desc.size = sizeof(FrustumBuffer);
-            desc.usage = BufferUsage::Constant;
-            desc.access = MemoryAccess::CpuToGpu;
-            m_frustumBuffer[i] = std::make_unique<GPUBuffer>(desc);
-        }
-
         // We need to create the commands on the gpu we do that in this buffer
         for (int i = 0; i < BACK_BUFFER_COUNT; i++)
         {
@@ -76,17 +64,17 @@ namespace Wild
 
         {
             BufferDesc desc{};
-            desc.size = sizeof(SceneData);
+            desc.size = sizeof(GrassWindData);
             desc.usage = BufferUsage::Constant;
             desc.access = MemoryAccess::CpuToGpu;
 
             for (int i = 0; i < BACK_BUFFER_COUNT; i++)
             {
-                m_sceneData[i] = std::make_shared<GPUBuffer>(desc);
+                m_windDataBuffer[i] = std::make_shared<GPUBuffer>(desc);
 
                 // Keep buffer data mapped for cpu write access
                 CD3DX12_RANGE readRange(0, 0);
-                m_sceneData[i]->Map(&readRange);
+                m_windDataBuffer[i]->Map(&readRange);
             }
         }
 
@@ -111,33 +99,16 @@ namespace Wild
         auto& ecs = engine.GetECS();
 
         engine.GetImGui()->AddPanel("Grass Settings", [this]() {
-            ImGui::SliderFloat("Wind Strength", &m_grassSceneData.windStrength, 0.01f, 20.0f);
-            ImGui::SliderFloat("Octaves", &m_grassSceneData.octaves, 0.1, 1);
-            ImGui::SliderFloat("Frequency", &m_grassSceneData.frequency, 0.01f, 0.4f);
-            ImGui::SliderFloat("Amplitude", &m_grassSceneData.amplitude, 0.01f, 1.0f);
-            ImGui::SliderFloat2("Wind Direction", &m_grassSceneData.windDirection.x, -10.0f, 10.0f);
+            ImGui::SliderFloat("Wind Strength", &m_windData.windStrength, 0.01f, 20.0f);
+            ImGui::SliderFloat("Octaves", &m_windData.octaves, 0.1, 1);
+            ImGui::SliderFloat("Frequency", &m_windData.frequency, 0.01f, 0.4f);
+            ImGui::SliderFloat("Amplitude", &m_windData.amplitude, 0.01f, 1.0f);
+            ImGui::SliderFloat2("Wind Direction", &m_windData.windDirection.x, -10.0f, 10.0f);
 
             if (ImGui::Button("Recompute blades")) { m_recomputeGrassBlades = true; }
         });
 
-        SceneData SceneCbv{};
-
-        Camera* cam = GetActiveCamera();
-
-        if (cam)
-        {
-            SceneCbv.ProjView = cam->GetProjection() * cam->GetView();
-            SceneCbv.CameraPosition = cam->GetPosition();
-
-            SceneCbv.windStrength = m_grassSceneData.windStrength;
-            SceneCbv.octaves = m_grassSceneData.octaves;
-            SceneCbv.frequency = m_grassSceneData.frequency;
-            SceneCbv.amplitude = m_grassSceneData.amplitude;
-            SceneCbv.windDirection = m_grassSceneData.windDirection;
-        }
-
-        m_sceneData[device->GetBackBufferIndex()]->Allocate(&SceneCbv);
-        UpdateFrustumData(static_cast<int>(device->GetBackBufferIndex()));
+        m_windDataBuffer[device->GetBackBufferIndex()]->Allocate(&m_windData, sizeof(m_windData));
 
         m_accumulatedTime += dt * 1;
         m_rc.time = m_accumulatedTime;
@@ -156,7 +127,7 @@ namespace Wild
                 if (m_recomputeGrassBlades)
                 {
                     PipelineStateSettings settings{};
-                    settings.ShaderState.ComputeShader =
+                    settings.shaderState.computeShader =
                         engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/ComputePerGrassBladeData.slang");
 
                     std::vector<Uniform> uniforms;
@@ -188,7 +159,7 @@ namespace Wild
                     auto& pipeline = renderer.GetOrCreatePipeline(
                         "Compute per blade data pass", PipelineStateType::Compute, settings, uniforms);
                     list.SetPipelineState(pipeline);
-                    list.BeginRender("Compute per blade data pass");
+                    list.BeginRender();
 
                     for (auto [entity, chunk, transform] : engine.GetECS()->GetRegistry().view<TerrainChunk, Transform>().each())
                     {
@@ -229,36 +200,39 @@ namespace Wild
 
         rg.AddPass<ClearCounterData>(
             "Clear counter pass", PassType::Compute, [&renderer, this](ClearCounterData& countData, CommandList& list) {
-                auto context = engine.GetGfxContext();
-                UINT frameIndex = context->GetBackBufferIndex();
+                if (m_grassPassEnabled)
+                {
+                    auto context = engine.GetGfxContext();
+                    UINT frameIndex = context->GetBackBufferIndex();
 
-                // Set all uav buffers to the correct state
-                m_culledInstancesBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                m_instanceCountBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                m_drawCommandsBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    // Set all uav buffers to the correct state
+                    m_culledInstancesBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    m_instanceCountBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    m_drawCommandsBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-                PipelineStateSettings settings{};
-                settings.ShaderState.ComputeShader =
-                    engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/ComputeClearCounter.slang");
+                    PipelineStateSettings settings{};
+                    settings.shaderState.computeShader =
+                        engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/ComputeClearCounter.slang");
 
-                std::vector<Uniform> uniforms;
-                Uniform instanceCountBuffer{0, 0, RootParams::RootResourceType::UnorderedAccessView};
-                uniforms.emplace_back(instanceCountBuffer);
+                    std::vector<Uniform> uniforms;
+                    Uniform instanceCountBuffer{0, 0, RootParams::RootResourceType::UnorderedAccessView};
+                    uniforms.emplace_back(instanceCountBuffer);
 
-                auto& pipeline =
-                    renderer.GetOrCreatePipeline("Clear counter pass", PipelineStateType::Compute, settings, uniforms);
-                list.SetPipelineState(pipeline);
-                list.BeginRender("Clear counter pass");
+                    auto& pipeline =
+                        renderer.GetOrCreatePipeline("Clear counter pass", PipelineStateType::Compute, settings, uniforms);
+                    list.SetPipelineState(pipeline);
+                    list.BeginRender();
 
-                list.SetUnorderedAccessView(0, m_instanceCountBuffer[frameIndex].get());
+                    list.SetUnorderedAccessView(0, m_instanceCountBuffer[frameIndex].get());
 
-                list.GetList()->Dispatch(1, 1, 1);
-                list.EndRender();
+                    list.GetList()->Dispatch(1, 1, 1);
+                    list.EndRender();
 
-                // TODO abstract resource barriers away
-                CD3DX12_RESOURCE_BARRIER uavBarrier =
-                    CD3DX12_RESOURCE_BARRIER::UAV(m_instanceCountBuffer[frameIndex]->GetBuffer());
-                list.GetList()->ResourceBarrier(1, &uavBarrier);
+                    // TODO abstract resource barriers away
+                    CD3DX12_RESOURCE_BARRIER uavBarrier =
+                        CD3DX12_RESOURCE_BARRIER::UAV(m_instanceCountBuffer[frameIndex]->GetBuffer());
+                    list.GetList()->ResourceBarrier(1, &uavBarrier);
+                }
             });
     }
 
@@ -277,60 +251,66 @@ namespace Wild
 
         rg.AddPass<GrassCullData>(
             "Grass culling pass", PassType::Compute, [&renderer, this](GrassCullData& cullingData, CommandList& list) {
-                auto context = engine.GetGfxContext();
+                if (m_grassPassEnabled)
+                {
+                    auto context = engine.GetGfxContext();
 
-                PipelineStateSettings settings{};
-                settings.ShaderState.ComputeShader =
-                    engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/ComputeGrassCulling.slang");
+                    PipelineStateSettings settings{};
+                    settings.shaderState.computeShader =
+                        engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/ComputeGrassCulling.slang");
 
-                std::vector<Uniform> uniforms;
+                    std::vector<Uniform> uniforms;
 
-                // Per frame frustum data
-                Uniform frustumData{0, 0, RootParams::RootResourceType::ConstantBufferView};
-                uniforms.emplace_back(frustumData);
+                    Uniform cullConstants{0, 0, RootParams::RootResourceType::Constants, sizeof(GrassCullConstants)};
+                    uniforms.emplace_back(cullConstants);
 
-                // Grass instance data
-                Uniform grassInstanceData{0, 0, RootParams::RootResourceType::ShaderResourceView};
-                uniforms.emplace_back(grassInstanceData);
+                    // Grass instance data
+                    Uniform grassInstanceData{0, 0, RootParams::RootResourceType::ShaderResourceView};
+                    uniforms.emplace_back(grassInstanceData);
 
-                // Culled read write data
-                Uniform cullingDataBuffer{0, 0, RootParams::RootResourceType::UnorderedAccessView};
-                uniforms.emplace_back(cullingDataBuffer);
+                    // Culled read write data
+                    Uniform cullingDataBuffer{0, 0, RootParams::RootResourceType::UnorderedAccessView};
+                    uniforms.emplace_back(cullingDataBuffer);
 
-                // Byte adress buffer for instance count
-                Uniform instanceCounter{1, 0, RootParams::RootResourceType::UnorderedAccessView};
-                uniforms.emplace_back(instanceCounter);
+                    // Byte adress buffer for instance count
+                    Uniform instanceCounter{1, 0, RootParams::RootResourceType::UnorderedAccessView};
+                    uniforms.emplace_back(instanceCounter);
 
-                auto& pipeline =
-                    renderer.GetOrCreatePipeline("Grass culling pass", PipelineStateType::Compute, settings, uniforms);
+                    // Frustum planes and camera position of the camera that is currently being rendered
+                    Uniform sceneCameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
+                    uniforms.emplace_back(sceneCameraUni);
 
-                list.SetPipelineState(pipeline);
-                list.BeginRender("Grass culling pass");
+                    auto& pipeline =
+                        renderer.GetOrCreatePipeline("Grass culling pass", PipelineStateType::Compute, settings, uniforms);
 
-                UINT frameIndex = context->GetBackBufferIndex();
+                    list.SetPipelineState(pipeline);
+                    list.BeginRender();
 
-                // Set frame data
-                list.SetConstantBufferView(0, m_frustumBuffer[frameIndex].get());
-                list.SetShaderResourceView(1, m_perBladeDataBuffer.get());
-                list.SetUnorderedAccessView(2, m_culledInstancesBuffer[frameIndex].get());
-                list.SetUnorderedAccessView(3, m_instanceCountBuffer[frameIndex].get());
+                    UINT frameIndex = context->GetBackBufferIndex();
 
-                list.GetList()->Dispatch(((MAXGRASSBLADES + 63) / 64), 1, 1);
+                    list.SetRootConstant<GrassCullConstants>(0, m_cullConstants);
+                    list.SetShaderResourceView(1, m_perBladeDataBuffer.get());
+                    list.SetUnorderedAccessView(2, m_culledInstancesBuffer[frameIndex].get());
+                    list.SetUnorderedAccessView(3, m_instanceCountBuffer[frameIndex].get());
+                    list.SetConstantBufferView(4, GetSceneDataAddress());
 
-                list.EndRender();
+                    list.GetList()->Dispatch(((MAXGRASSBLADES + 63) / 64), 1, 1);
 
-                D3D12_RESOURCE_BARRIER barriers[1] = {};
+                    list.EndRender();
 
-                // Barrier for instance count buffer and culled instances
-                barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-                barriers[0].Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-                barriers[0].UAV.pResource = m_instanceCountBuffer[frameIndex]->GetBuffer();
+                    D3D12_RESOURCE_BARRIER barriers[1] = {};
 
-                list.GetList()->ResourceBarrier(1, barriers);
+                    // Barrier for instance count buffer and culled instances
+                    barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                    barriers[0].Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+                    barriers[0].UAV.pResource = m_instanceCountBuffer[frameIndex]->GetBuffer();
 
-                m_culledInstancesBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    list.GetList()->ResourceBarrier(1, barriers);
 
-                cullingData.CulledBuffer = m_culledInstancesBuffer[frameIndex];
+                    m_culledInstancesBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+                    cullingData.CulledBuffer = m_culledInstancesBuffer[frameIndex];
+                }
             });
     }
 
@@ -346,35 +326,38 @@ namespace Wild
             "Indirect command creation pass",
             PassType::Compute,
             [&renderer, this](const IndirectCommandsData& indirectCmds, CommandList& list) {
-                auto context = engine.GetGfxContext();
+                if (m_grassPassEnabled)
+                {
+                    auto context = engine.GetGfxContext();
 
-                PipelineStateSettings settings{};
-                settings.ShaderState.ComputeShader =
-                    engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/ComputeIndirectCommands.slang");
+                    PipelineStateSettings settings{};
+                    settings.shaderState.computeShader =
+                        engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/ComputeIndirectCommands.slang");
 
-                std::vector<Uniform> uniforms;
-                Uniform instanceCountBuffer{0, 0, RootParams::RootResourceType::UnorderedAccessView};
-                uniforms.emplace_back(instanceCountBuffer);
+                    std::vector<Uniform> uniforms;
+                    Uniform instanceCountBuffer{0, 0, RootParams::RootResourceType::UnorderedAccessView};
+                    uniforms.emplace_back(instanceCountBuffer);
 
-                Uniform drawCommandBuffer{1, 0, RootParams::RootResourceType::UnorderedAccessView};
-                uniforms.emplace_back(drawCommandBuffer);
+                    Uniform drawCommandBuffer{1, 0, RootParams::RootResourceType::UnorderedAccessView};
+                    uniforms.emplace_back(drawCommandBuffer);
 
-                auto& pipeline = renderer.GetOrCreatePipeline(
-                    "Indirect command creation pass", PipelineStateType::Compute, settings, uniforms);
+                    auto& pipeline = renderer.GetOrCreatePipeline(
+                        "Indirect command creation pass", PipelineStateType::Compute, settings, uniforms);
 
-                list.SetPipelineState(pipeline);
-                list.BeginRender("Draw command creation pass");
+                    list.SetPipelineState(pipeline);
+                    list.BeginRender();
 
-                int frameIndex = context->GetBackBufferIndex();
-                list.SetUnorderedAccessView(0, m_instanceCountBuffer[frameIndex].get());
-                list.SetUnorderedAccessView(1, m_drawCommandsBuffer[frameIndex].get());
+                    int frameIndex = context->GetBackBufferIndex();
+                    list.SetUnorderedAccessView(0, m_instanceCountBuffer[frameIndex].get());
+                    list.SetUnorderedAccessView(1, m_drawCommandsBuffer[frameIndex].get());
 
-                list.GetList()->Dispatch(1, 1, 1);
+                    list.GetList()->Dispatch(1, 1, 1);
 
-                list.EndRender();
+                    list.EndRender();
 
-                m_instanceCountBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-                m_drawCommandsBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+                    m_instanceCountBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+                    m_drawCommandsBuffer[frameIndex]->Transition(list, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+                }
             });
     }
 
@@ -391,160 +374,124 @@ namespace Wild
 
         rg.AddPass<RenderGrassData>(
             "Grass render pass", PassType::Graphics, [&renderer, this](const RenderGrassData& grassData, CommandList& list) {
-                PipelineStateSettings settings{};
-                settings.ShaderState.VertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/VertGrass.slang");
-                settings.ShaderState.FragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/FragGrass.slang");
-                settings.DepthStencilState.DepthEnable = true;
-
-                settings.ShaderState.InputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
-                settings.ShaderState.InputLayout.emplace_back(InputElement("COORDS", DXGI_FORMAT_R32_FLOAT, sizeof(glm::vec3)));
-                settings.ShaderState.InputLayout.emplace_back(
-                    InputElement("SWAY", DXGI_FORMAT_R32_FLOAT, sizeof(glm::vec3) + sizeof(float)));
-
-                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM); // Albedo
-                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R16G16B16A16_UNORM); // Normal
-                settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM); // Emissive
-
-                settings.RasterizerState.CullMode = CullMode::None;
-
-                std::vector<Uniform> uniforms;
-
-                Uniform rootConstant{0, 0, RootParams::RootResourceType::Constants, sizeof(GrassRootConstants)};
-                uniforms.emplace_back(rootConstant);
-
-                Uniform grassBladeData{0, 0, RootParams::RootResourceType::ShaderResourceView, 0, D3D12_SHADER_VISIBILITY_VERTEX};
-                uniforms.emplace_back(grassBladeData);
-
-                Uniform sceneData{1, 0, RootParams::RootResourceType::ConstantBufferView, 0};
-                uniforms.emplace_back(sceneData);
-
-                Uniform culledInstanceData{1, 0, RootParams::RootResourceType::ShaderResourceView};
-                uniforms.emplace_back(culledInstanceData);
-
-                Uniform bindlessUni{0, 0, RootParams::RootResourceType::DescriptorTable};
-                CD3DX12_DESCRIPTOR_RANGE srvRange{};
-                srvRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                              UINT_MAX,
-                              2,
-                              0,
-                              D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE); // Flag for bindles
-                bindlessUni.ranges.emplace_back(srvRange);
-
-                uniforms.emplace_back(bindlessUni);
-
-                Uniform staticSampler{0, 0, RootParams::RootResourceType::StaticSampler};
-                staticSampler.samplerState.filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-                staticSampler.samplerState.addressMode = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-                uniforms.emplace_back(staticSampler);
-
-                auto& pipeline =
-                    renderer.GetOrCreatePipeline("Grass render pass", PipelineStateType::Graphics, settings, uniforms);
-
-                auto ecs = engine.GetECS();
-
-                Camera* camera = GetActiveCamera();
-
-                list.SetPipelineState(pipeline);
-                list.BeginRender({grassData.albedoRoughnessTexture, grassData.normalMetallicTexture, grassData.emissiveTexture},
-                                 {ClearOperation::Store, ClearOperation::Store, ClearOperation::Store},
-                                 {grassData.depthTexture},
-                                 DSClearOperation::Store,
-                                 "Grass Pass");
-
-                auto& gfxContext = engine.GetGfxContext();
-                UINT frameIndex = gfxContext->GetBackBufferIndex();
-
-                auto& transform = engine.GetECS()->GetComponent<Transform>(m_chunkEntity);
-                if (camera)
+                if (m_grassPassEnabled)
                 {
-                    m_rc.matrix = camera->GetProjection() * camera->GetView() * transform.GetWorldMatrix();
-                    m_rc.invMatrix = glm::transpose(glm::inverse(glm::mat3(transform.GetWorldMatrix())));
-                }
-                m_rc.bladeId = 0;
+                    PipelineStateSettings settings{};
+                    settings.shaderState.vertexShader =
+                        engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/VertGrass.slang");
+                    settings.shaderState.fragShader =
+                        engine.GetShaderTracker()->GetOrCreateShader("Shaders/Grass/FragGrass.slang");
+                    settings.depthStencilState.depthEnable = true;
 
-                m_rc.terrainView = 0;
+                    settings.shaderState.inputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
+                    settings.shaderState.inputLayout.emplace_back(
+                        InputElement("COORDS", DXGI_FORMAT_R32_FLOAT, sizeof(glm::vec3)));
+                    settings.shaderState.inputLayout.emplace_back(
+                        InputElement("SWAY", DXGI_FORMAT_R32_FLOAT, sizeof(glm::vec3) + sizeof(float)));
 
-                bool first = false;
-                for (auto [entity, chunk, transform] : ecs->GetRegistry().view<TerrainChunk, Transform>().each())
-                {
-                    if (!first)
+                    settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM);     // Albedo
+                    settings.renderTargetsFormat.push_back(DXGI_FORMAT_R16G16B16A16_UNORM); // Normal
+                    settings.renderTargetsFormat.push_back(DXGI_FORMAT_R8G8B8A8_UNORM);     // Emissive
+
+                    settings.rasterizerState.cullMode = CullMode::None;
+
+                    std::vector<Uniform> uniforms;
+
+                    Uniform rootConstant{0, 0, RootParams::RootResourceType::Constants, sizeof(GrassRootConstants)};
+                    uniforms.emplace_back(rootConstant);
+
+                    Uniform grassBladeData{
+                        0, 0, RootParams::RootResourceType::ShaderResourceView, 0, D3D12_SHADER_VISIBILITY_VERTEX};
+                    uniforms.emplace_back(grassBladeData);
+
+                    Uniform windData{1, 0, RootParams::RootResourceType::ConstantBufferView, 0};
+                    uniforms.emplace_back(windData);
+
+                    Uniform culledInstanceData{1, 0, RootParams::RootResourceType::ShaderResourceView};
+                    uniforms.emplace_back(culledInstanceData);
+
+                    Uniform bindlessUni{0, 0, RootParams::RootResourceType::DescriptorTable};
+                    CD3DX12_DESCRIPTOR_RANGE srvRange{};
+                    srvRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                                  UINT_MAX,
+                                  2,
+                                  0,
+                                  D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE); // Flag for bindles
+                    bindlessUni.ranges.emplace_back(srvRange);
+
+                    uniforms.emplace_back(bindlessUni);
+
+                    Uniform sceneCameraUni{2, 0, RootParams::RootResourceType::ConstantBufferView};
+                    sceneCameraUni.visibility = D3D12_SHADER_VISIBILITY_VERTEX;
+                    uniforms.emplace_back(sceneCameraUni);
+
+                    Uniform staticSampler{0, 0, RootParams::RootResourceType::StaticSampler};
+                    staticSampler.samplerState.filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+                    staticSampler.samplerState.addressMode = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                    uniforms.emplace_back(staticSampler);
+
+                    auto& pipeline =
+                        renderer.GetOrCreatePipeline("Grass render pass", PipelineStateType::Graphics, settings, uniforms);
+
+                    auto ecs = engine.GetECS();
+
+                    list.SetPipelineState(pipeline);
+                    list.BeginRender(
+                        {grassData.albedoRoughnessTexture, grassData.normalMetallicTexture, grassData.emissiveTexture},
+                        {ClearOperation::Store, ClearOperation::Store, ClearOperation::Store},
+                        {grassData.depthTexture},
+                        DSClearOperation::Store);
+
+                    auto& gfxContext = engine.GetGfxContext();
+                    UINT frameIndex = gfxContext->GetBackBufferIndex();
+
+                    auto& transform = engine.GetECS()->GetComponent<Transform>(m_chunkEntity);
+                    m_rc.model = transform.GetWorldMatrix();
+                    m_rc.invTransposeModel = glm::transpose(glm::inverse(glm::mat3(transform.GetWorldMatrix())));
+                    m_rc.bladeId = 0;
+
+                    m_rc.terrainView = 0;
+
+                    bool first = false;
+                    for (auto [entity, chunk, transform] : ecs->GetRegistry().view<TerrainChunk, Transform>().each())
                     {
-                        m_rc.terrainView = chunk.heightMap->GetSrv()->BindlessView();
-                        first = true;
-                    }
-                }
-
-                if (m_rc.terrainView > 0)
-                {
-                    list.SetRootConstant<GrassRootConstants>(0, m_rc);
-                    list.SetShaderResourceView(1, m_perBladeDataBuffer.get());
-                    list.SetConstantBufferView(2, m_sceneData[gfxContext->GetBackBufferIndex()].get());
-
-                    if (m_culledInstancesBuffer[frameIndex]->GetBuffer())
-                    {
-                        list.SetShaderResourceView(3, m_culledInstancesBuffer[frameIndex].get());
+                        if (!first)
+                        {
+                            m_rc.terrainView = chunk.heightMap->GetSrv()->BindlessView();
+                            first = true;
+                        }
                     }
 
-                    list.SetBindlessHeap(4);
+                    if (m_rc.terrainView > 0)
+                    {
+                        list.SetRootConstant<GrassRootConstants>(0, m_rc);
+                        list.SetShaderResourceView(1, m_perBladeDataBuffer.get());
+                        list.SetConstantBufferView(2, m_windDataBuffer[frameIndex].get());
 
-                    list.GetList()->IASetVertexBuffers(0, 1, &m_grassVertices->GetVBView()->View());
-                    list.GetList()->IASetIndexBuffer(&m_grassIndices->GetIBView()->View());
+                        if (m_culledInstancesBuffer[frameIndex]->GetBuffer())
+                        {
+                            list.SetShaderResourceView(3, m_culledInstancesBuffer[frameIndex].get());
+                        }
 
-                    // Indirect drawing to reduce cpu overhead and picking the correct LOD's. It executes a total of 3 draw
-                    // commands for all LOD's
-                    list.GetList()->ExecuteIndirect(m_commandSignature.Get(),
-                                                    m_lodAmount,
-                                                    m_drawCommandsBuffer[frameIndex]->GetBuffer(),
-                                                    0,
-                                                    m_instanceCountBuffer[frameIndex]->GetBuffer(),
-                                                    0);
+                        list.SetBindlessHeap(4);
+                        list.SetConstantBufferView(5, GetSceneDataAddress());
+
+                        list.GetList()->IASetVertexBuffers(0, 1, &m_grassVertices->GetVBView()->View());
+                        list.GetList()->IASetIndexBuffer(&m_grassIndices->GetIBView()->View());
+
+                        // Indirect drawing to reduce cpu overhead and picking the correct LOD's. It executes a total of 3 draw
+                        // commands for all LOD's
+                        list.GetList()->ExecuteIndirect(m_commandSignature.Get(),
+                                                        m_lodAmount,
+                                                        m_drawCommandsBuffer[frameIndex]->GetBuffer(),
+                                                        0,
+                                                        m_instanceCountBuffer[frameIndex]->GetBuffer(),
+                                                        0);
+                    }
+
+                    list.EndRender();
                 }
-
-                list.EndRender();
             });
-    }
-
-    void IndirectGrass::UpdateFrustumData(const int frameIndex)
-    {
-        auto ecs = engine.GetECS();
-        auto& cameras = ecs->View<Camera>();
-
-        FrustumBuffer FrustumData{};
-
-        // Loop over all camera's TODO make the code run for each camera entity
-        for (auto& cameraEntity : cameras)
-        {
-            if (ecs->HasComponent<Camera>(cameraEntity))
-            {
-                auto& cam = ecs->GetComponent<Camera>(cameraEntity);
-
-                FrustumData.viewProj = cam.GetView() * cam.GetProjection();
-                FrustumData.cameraPos = cam.GetPosition();
-            }
-        }
-
-        // Extracting the frustum data from the view and proj
-        FrustumData.frustumPlanes[0] = glm::row(FrustumData.viewProj, 3) + glm::row(FrustumData.viewProj, 0); // Left
-        FrustumData.frustumPlanes[1] = glm::row(FrustumData.viewProj, 3) - glm::row(FrustumData.viewProj, 0); // Right
-        FrustumData.frustumPlanes[2] = glm::row(FrustumData.viewProj, 3) + glm::row(FrustumData.viewProj, 1); // Bottom
-        FrustumData.frustumPlanes[3] = glm::row(FrustumData.viewProj, 3) - glm::row(FrustumData.viewProj, 1); // Top
-        FrustumData.frustumPlanes[4] = glm::row(FrustumData.viewProj, 2);                                     // Near
-        FrustumData.frustumPlanes[5] = glm::row(FrustumData.viewProj, 3) - glm::row(FrustumData.viewProj, 2); // Far
-
-        // Normalize frustum planes
-        for (int i = 0; i < 6; i++)
-        {
-            FrustumData.frustumPlanes[i] = glm::normalize(FrustumData.frustumPlanes[i]);
-        }
-
-        // TODO make slider for LOD change in imgui
-        FrustumData.lod0 = 15.0f;
-        FrustumData.lod1 = 30.0f;
-        FrustumData.lod2 = 50.0f;
-        FrustumData.maxDistance = 70.0f;
-        FrustumData.lodBlendRange = 5.0f;
-
-        m_frustumBuffer[frameIndex]->Allocate(&FrustumData);
     }
 
     void IndirectGrass::CreateGrassMeshes()

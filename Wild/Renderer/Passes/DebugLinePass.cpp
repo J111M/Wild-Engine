@@ -40,53 +40,54 @@ namespace Wild
 
         rg.AddPass<DebugLinePassData>(
             "Debug line pass", PassType::Graphics, [&renderer, this](DebugLinePassData& passData, CommandList& list) {
-                if (m_lineVertexBuffer) m_lineVertexBuffer.reset();
+                // Write this frame's lines straight into an upload-heap buffer: no per-frame allocation and no GPU wait
+                const uint64_t lineDataSize = static_cast<uint64_t>(m_lines.size()) * sizeof(DebugVertex);
 
-                if (m_lines.size() > 0)
+                D3D12_VERTEX_BUFFER_VIEW lineVertexView{};
+                if (lineDataSize > 0)
                 {
-                    BufferDesc vDesc{};
-                    vDesc.usage = BufferUsage::Vertex;
-                    vDesc.access = MemoryAccess::GpuOnly;
-                    m_lineVertexBuffer = std::make_unique<GPUBuffer>(vDesc);
-                    m_lineVertexBuffer->CreateVertexBuffer<DebugVertex>(m_lines);
+                    auto& vertexBuffer = m_lineVertexBuffers.Get();
+                    EnsureUploadBuffer(vertexBuffer, lineDataSize, "Debug line vertices");
+                    vertexBuffer->Allocate(m_lines.data(), lineDataSize);
+
+                    lineVertexView.BufferLocation = vertexBuffer->GetBuffer()->GetGPUVirtualAddress();
+                    lineVertexView.SizeInBytes = static_cast<UINT>(lineDataSize);
+                    lineVertexView.StrideInBytes = sizeof(DebugVertex);
                 }
 
                 PipelineStateSettings settings{};
-                settings.ShaderState.VertexShader =
+                settings.shaderState.vertexShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/DebugTools/lineDebugVert.slang");
-                settings.ShaderState.FragShader =
+                settings.shaderState.fragShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/DebugTools/lineDebugFrag.slang");
-                settings.DepthStencilState.DepthEnable = false;
-                settings.RasterizerState.TopologyMode = PrimitiveTopology::LineList;
+                settings.depthStencilState.depthEnable = false;
+                settings.rasterizerState.topologyMode = PrimitiveTopology::LineList;
 
                 // Setting up the input layout
-                settings.ShaderState.InputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
-                settings.ShaderState.InputLayout.emplace_back(
+                settings.shaderState.inputLayout.emplace_back(InputElement("POSITION", DXGI_FORMAT_R32G32B32_FLOAT, 0));
+                settings.shaderState.inputLayout.emplace_back(
                     InputElement("COLOR", DXGI_FORMAT_R32G32B32_FLOAT, sizeof(glm::vec3)));
 
                 settings.renderTargetsFormat.push_back(passData.debugTexture->GetDesc().format);
 
                 std::vector<Uniform> uniforms;
-                Uniform rootConstant{0, 0, RootParams::RootResourceType::Constants, sizeof(DebugRootConstants)};
-                uniforms.emplace_back(rootConstant);
+                Uniform sceneCameraUni{0, 0, RootParams::RootResourceType::ConstantBufferView};
+                sceneCameraUni.visibility = D3D12_SHADER_VISIBILITY_VERTEX;
+                uniforms.emplace_back(sceneCameraUni);
 
                 auto& pipeline = renderer.GetOrCreatePipeline("Debug line pass", PipelineStateType::Graphics, settings, uniforms);
 
                 // Rendering
-                Camera* camera = GetActiveCamera();
-
-                if (camera) { m_rc.projView = camera->GetProjection() * camera->GetView(); }
-
                 list.SetPipelineState(pipeline);
                 list.BeginRender(
-                    {passData.debugTexture}, {ClearOperation::Store}, {nullptr}, DSClearOperation::Store, "Debug line pass");
+                    {passData.debugTexture}, {ClearOperation::Store}, {nullptr}, DSClearOperation::Store);
 
                 list.GetList()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
 
-                list.SetRootConstant<DebugRootConstants>(0, m_rc);
-                if (m_lineVertexBuffer)
+                list.SetConstantBufferView(0, GetSceneDataAddress());
+                if (lineDataSize > 0)
                 {
-                    list.GetList()->IASetVertexBuffers(0, 1, &m_lineVertexBuffer->GetVBView()->View());
+                    list.GetList()->IASetVertexBuffers(0, 1, &lineVertexView);
                     list.GetList()->DrawInstanced(static_cast<UINT>(m_lines.size()), 1, 0, 0);
                 }
 

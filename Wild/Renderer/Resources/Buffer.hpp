@@ -23,17 +23,24 @@ namespace Wild
         explicit GPUBuffer(const BufferDesc& desc);
         ~GPUBuffer();
 
-        void CreateIndexBuffer(const std::vector<uint32_t>& indices);
+        void CreateIndexBuffer(std::vector<uint32_t> indices);
 
-        void Allocate(void* dataSrc, size_t size = 0);
-        void UploadToGPU(void* dataSrc, size_t size = 0);
+        /// Maps the buffer, copies sizeInBytes bytes from dataSrc into it and unmaps it again.
+        /// The size is required: the buffer is often larger than the source (constant buffers are rounded up to 256 bytes).
+        void Allocate(const void* dataSrc, size_t sizeInBytes);
+
+        /// Copies data into a GPU-only buffer through a temporary upload buffer.
+        /// A size of 0 copies the whole buffer, so dataSrc must then be at least as large as the buffer.
+        void UploadToGPU(const void* dataSrc, size_t size = 0);
 
         void Map(CD3DX12_RANGE* readRange = nullptr);
         void Unmap();
 
-        void WriteData(void* dataSrc, size_t size = 0);
+        /// Copies sizeInBytes bytes from dataSrc into the mapped buffer. Map() must have been called first.
+        void WriteData(const void* dataSrc, size_t sizeInBytes);
 
         ID3D12Resource* GetBuffer() { return m_resource->Handle().Get(); }
+        uint64_t GetSize() const { return m_desc.size; }
         void Transition(CommandList& list, D3D12_RESOURCE_STATES newState);
 
         std::shared_ptr<VertexBufferView> GetVBView() const;
@@ -61,8 +68,7 @@ namespace Wild
         // Srv for bindless raytracing heap
         std::shared_ptr<ShaderResourceView> m_srView;
 
-        // Points into the GPU upload heap while the buffer is mapped, this is not CPU owned memory
-        void* m_mappedData = nullptr;
+        void* m_data = nullptr;
 
         uint32_t m_dataSize{};
 
@@ -102,6 +108,7 @@ namespace Wild
                                                                     D3D12_RESOURCE_STATE_GENERIC_READ,
                                                                     uploadResourceName);
 
+            // The vertex data is copied straight from the caller's vector, it only has to live until the copy below finishes
             D3D12_SUBRESOURCE_DATA data = {};
             data.pData = vertices.data();
             data.RowPitch = m_desc.size;
@@ -111,7 +118,9 @@ namespace Wild
 
             UpdateSubresources(list.GetList().Get(), m_resource->Handle().Get(), upload.resource.Get(), 0, 0, 1, &data);
 
-            m_resource->Transition(list, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+            auto state = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+            if (HasFlag(m_desc.usage, BufferUsage::ShaderRead)) state |= D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            m_resource->Transition(list, state);
 
             // Execute the command list
             list.Close();
@@ -120,6 +129,9 @@ namespace Wild
 
             m_vbView =
                 std::make_shared<VertexBufferView>(m_resource->Handle(), static_cast<uint32_t>(m_desc.size), stride);
+            CreateViews();
         }
     };
+
+    void EnsureUploadBuffer(std::unique_ptr<GPUBuffer>& buffer, uint64_t size, const std::string& name);
 } // namespace Wild

@@ -4,17 +4,7 @@
 
 namespace Wild
 {
-    PostProcessPass::PostProcessPass()
-    {
-        BufferDesc desc{};
-        desc.size = sizeof(SceneBuffer);
-        desc.usage = BufferUsage::Constant;
-        desc.access = MemoryAccess::CpuToGpu;
-        for (size_t i = 0; i < BACK_BUFFER_COUNT; i++)
-        {
-            m_sceneDataBuffer[i] = std::make_unique<GPUBuffer>(desc);
-        }
-    }
+    PostProcessPass::PostProcessPass() {}
 
     void PostProcessPass::Add(Renderer& renderer, RenderGraph& rg)
     {
@@ -26,27 +16,6 @@ namespace Wild
     void PostProcessPass::Update(const float dt)
     {
         m_fogTime += m_windSpeed * dt;
-
-        auto ecs = engine.GetECS();
-        Camera* camera = GetActiveCamera();
-
-        if (camera)
-        {
-            m_sceneData.inverseView = glm::inverse(camera->GetView());
-            m_sceneData.inverseProj = glm::inverse(camera->GetProjection());
-            m_sceneData.viewSpace = camera->GetView();
-            m_sceneData.cameraPosition = camera->GetPosition();
-            m_volumetricRC.nearFar = camera->GetNearFar();
-        }
-
-        auto view = ecs->View<DirectionalLight>();
-        for (auto entity : view)
-        {
-            auto& directionalLight = ecs->GetComponent<DirectionalLight>(entity);
-
-            m_sceneData.lightDirection = directionalLight.direction;
-            break;
-        }
 
         engine.GetImGui()->AddPanel("Volumetric Fog Settings", [this]() {
             ImGui::Checkbox("Enable volumetrics", &m_enabledVolumetricFog);
@@ -64,9 +33,6 @@ namespace Wild
         });
 
         m_volumetricRC.windDirectionTime.a = m_fogTime;
-
-        int frameIndex = engine.GetGfxContext()->GetBackBufferIndex();
-        m_sceneDataBuffer[frameIndex]->Allocate(&m_sceneData);
     }
 
     void PostProcessPass::VolumetricNoisePass(Renderer& renderer, RenderGraph& rg)
@@ -95,7 +61,7 @@ namespace Wild
                     m_noiseRC.cellCount = 4;
 
                     PipelineStateSettings settings{};
-                    settings.ShaderState.ComputeShader =
+                    settings.shaderState.computeShader =
                         engine.GetShaderTracker()->GetOrCreateShader("Shaders/PostProcess/VolumetricNoise.slang");
 
                     std::vector<Uniform> uniforms;
@@ -112,7 +78,7 @@ namespace Wild
                     auto& pipeline = renderer.GetOrCreatePipeline(
                         "Precompute volumetric noise pass", PipelineStateType::Compute, settings, uniforms);
                     list.SetPipelineState(pipeline);
-                    list.BeginRender("Precompute volumetric noise pass");
+                    list.BeginRender();
 
                     list.SetRootConstant<VolumetricNoiseRootConstants>(0, m_noiseRC);
                     list.SetUnorderedAccessView(1, passData.volumetricNoise);
@@ -148,7 +114,7 @@ namespace Wild
         rg.AddPass<FroxelPassData>(
             "Froxel pass", PassType::Compute, [&renderer, this](FroxelPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
-                settings.ShaderState.ComputeShader =
+                settings.shaderState.computeShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/PostProcess/FoxelFogPass.slang");
             });
     }
@@ -191,7 +157,7 @@ namespace Wild
                     }
 
                     PipelineStateSettings settings{};
-                    settings.ShaderState.ComputeShader =
+                    settings.shaderState.computeShader =
                         engine.GetShaderTracker()->GetOrCreateShader("Shaders/PostProcess/Volumetrics.slang");
 
                     std::vector<Uniform> uniforms;
@@ -200,8 +166,8 @@ namespace Wild
                     Uniform rootConstant{0, 0, RootParams::RootResourceType::Constants, sizeof(VolumetricRootConstants)};
                     uniforms.emplace_back(rootConstant);
 
-                    Uniform cameraBuffer{1, 0, RootParams::RootResourceType::ConstantBufferView};
-                    uniforms.emplace_back(cameraBuffer);
+                    Uniform sceneCameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
+                    uniforms.emplace_back(sceneCameraUni);
 
                     Uniform lightsBuffer{2, 0, RootParams::RootResourceType::ConstantBufferView};
                     uniforms.emplace_back(lightsBuffer);
@@ -253,12 +219,10 @@ namespace Wild
                     fogSampler.samplerState.addressMode = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
                     uniforms.emplace_back(fogSampler);
 
-                    int frameIndex = engine.GetGfxContext()->GetBackBufferIndex();
-
                     auto& pipeline =
                         renderer.GetOrCreatePipeline("Volumetrics pass", PipelineStateType::Compute, settings, uniforms);
                     list.SetPipelineState(pipeline);
-                    list.BeginRender("Volumetric pass");
+                    list.BeginRender();
 
                     skyboxData->finalTexture->Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                     passData.depthTexture->Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -275,7 +239,7 @@ namespace Wild
                     m_volumetricRC.biasValue = shadowData->biasValue;
 
                     list.SetRootConstant<VolumetricRootConstants>(0u, m_volumetricRC);
-                    list.SetConstantBufferView(1u, m_sceneDataBuffer[frameIndex].get());
+                    list.SetConstantBufferView(1u, GetSceneDataAddress());
                     list.SetConstantBufferView(2u, pbrData->pointlights.get());
                     list.SetConstantBufferView(3u, shadowData->directLightBuffer.get());
                     list.SetUnorderedAccessView(4u, passData.finalTexture);
@@ -321,7 +285,7 @@ namespace Wild
                 passData.finalTexture->Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
                 PipelineStateSettings settings{};
-                settings.ShaderState.ComputeShader =
+                settings.shaderState.computeShader =
                     engine.GetShaderTracker()->GetOrCreateShader("Shaders/PostProcess/FinalPostProcess.slang");
 
                 std::vector<Uniform> uniforms;
@@ -357,7 +321,7 @@ namespace Wild
                 auto& pipeline =
                     renderer.GetOrCreatePipeline("Final post process pass", PipelineStateType::Compute, settings, uniforms);
                 list.SetPipelineState(pipeline);
-                list.BeginRender("Post process and tonemap pass");
+                list.BeginRender();
 
                 m_postProcessRC.textureSize = glm::vec2(passData.finalTexture->Width(), passData.finalTexture->Height());
                 m_postProcessRC.srcTextureView = volumetricData->finalTexture->GetSrv()->BindlessView();
