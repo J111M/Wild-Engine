@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <random>
+#include <string>
 
 namespace Wild
 {
@@ -28,22 +30,49 @@ namespace Wild
 
         engine.GetSceneManager()->AddScene("Culling test", []() {
             auto ecs = engine.GetECS();
-            for (size_t x = 0; x < 10; x++)
+            const Camera& camera = engine.GetCamera();
+
+            // The view matrix is still identity if the scene loads before the first camera update, which matches the default -Z
+            // orientation
+            const glm::mat4& view = camera.GetView();
+            const glm::vec3 right = glm::normalize(glm::vec3(view[0][0], view[1][0], view[2][0]));
+            const glm::vec3 up = glm::normalize(glm::vec3(view[0][1], view[1][1], view[2][1]));
+            const glm::vec3 forward = -glm::normalize(glm::vec3(view[0][2], view[1][2], view[2][2]));
+
+            const float fov = camera.GetFOV() > 0.0f ? camera.GetFOV() : glm::radians(60.0f);
+            const float aspect = camera.GetAspect() > 0.0f ? camera.GetAspect() : 16.0f / 9.0f;
+            const float tanHalfFov = std::tan(fov * 0.5f);
+
+            // Slightly wider than the frustum so some dragons straddle the edges
+            constexpr float spread = 1.2f;
+            constexpr float minDistance = 5.0f;
+            constexpr float maxDistance = 150.0f;
+            constexpr size_t dragonCount = 5000;
+
+            std::mt19937 rng(1337);
+            std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+            std::uniform_real_distribution<float> cubic(0.0f, 1.0f);
+            std::uniform_real_distribution<float> yaw(0.0f, glm::radians(360.0f));
+
+            for (size_t i = 0; i < dragonCount; i++)
             {
-                for (size_t y = 0; y < 10; y++)
-                {
-                    for (size_t z = 0; z < 10; z++)
-                    {
-                        auto entity = ecs->CreateEntity();
-                        ecs->AddComponent<SceneObject>(entity);
-                        auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
-                        ecs->AddComponent<Model>(entity, "Assets/Models/dragon/scene.gltf", entity);
-                        transform.SetScale(glm::vec3(15, 15, 15));
-                        transform.SetPosition(glm::vec3(x * 2, y * 2, z * 2));
-                        // transform.SetRotation(glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
-                        transform.Name = "Damaged helmet" + std::to_string(x) + " " + std::to_string(y) + " " + std::to_string(z);
-                    }
-                }
+                // Cube-root distribution keeps the density even across the cone's volume instead of bunching up near the camera
+                const float t = std::cbrt(cubic(rng));
+                const float distance = minDistance + (maxDistance - minDistance) * t;
+                const float halfHeight = tanHalfFov * distance * spread;
+                const float halfWidth = halfHeight * aspect;
+
+                const glm::vec3 position =
+                    camera.GetPosition() + forward * distance + right * (unit(rng) * halfWidth) + up * (unit(rng) * halfHeight);
+
+                auto entity = ecs->CreateEntity();
+                ecs->AddComponent<SceneObject>(entity);
+                auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
+                ecs->AddComponent<Model>(entity, "Assets/Models/dragon/scene.gltf", entity);
+                transform.SetScale(glm::vec3(100, 100, 100));
+                transform.SetPosition(position);
+                transform.SetRotation(glm::angleAxis(yaw(rng), glm::vec3(0.0f, 1.0f, 0.0f)));
+                transform.Name = "Dragon " + std::to_string(i);
             }
         });
 
@@ -83,7 +112,7 @@ namespace Wild
             transform.Name = "Demo city";
         });
 
-        engine.GetSceneManager()->LoadScene("Sponza");
+        engine.GetSceneManager()->LoadScene("Culling test");
     }
 
     void DeferredPass::Update(const float dt)

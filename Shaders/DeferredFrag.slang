@@ -33,18 +33,19 @@ SamplerState anisotropicWrapSampler : register(s0);
 
 float3 MeshletDebugColor(uint meshletId)
 {
-    uint hash = meshletId;
+    uint hash = meshletId + 1u;
     hash ^= hash >> 16;
     hash *= 0x7feb352du;
     hash ^= hash >> 15;
     hash *= 0x846ca68bu;
     hash ^= hash >> 16;
 
-    float hue = float(hash & 0xFFFFFFu) / float(0x1000000u);
-    float3 rgb = saturate(abs(frac(hue + float3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0);
+    // Independent hash bytes per channel like Nanite, normalised to full brightness
+    float3 rgb = float3(hash & 0xFFu, (hash >> 8) & 0xFFu, (hash >> 16) & 0xFFu) / 255.0f;
+    rgb /= max(max(max(rgb.r, rgb.g), rgb.b), 1e-3f);
 
-    const float saturation = 0.85f;
-    return lerp(float3(1.0f), rgb, saturation);
+    float luma = dot(rgb, float3(0.299f, 0.587f, 0.114f));
+    return lerp(rgb, float3(1.0f), saturate(0.6f - luma));
 }
 
 [shader("fragment")]
