@@ -53,6 +53,8 @@ namespace Wild
         m_pbrDataBuffer.Get()->Allocate(&m_pbrData, sizeof(m_pbrData));
     }
 
+    void PbrPass::AddClusteredPass(Renderer& renderer, RenderGraph& rg) {}
+
     void PbrPass::Add(Renderer& renderer, RenderGraph& rg)
     {
         auto* passData = rg.AllocatePassData<PbrPassData>();

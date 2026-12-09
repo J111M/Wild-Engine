@@ -112,7 +112,7 @@ namespace Wild
             transform.Name = "Demo city";
         });
 
-        engine.GetSceneManager()->LoadScene("Culling test");
+        engine.GetSceneManager()->LoadScene("Sponza");
     }
 
     void DeferredPass::Update(const float dt)
