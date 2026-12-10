@@ -4,6 +4,7 @@
 #include "Renderer/Renderer.hpp"
 
 #include "Renderer/Passes/CascadedShadowPass.hpp"
+#include "Renderer/Passes/ClusteredLightPass.hpp"
 
 #include "Renderer/Resources/LightTypes.hpp"
 
@@ -52,11 +53,11 @@ namespace Wild
         virtual void Add(Renderer& renderer, RenderGraph& rg) override;
         virtual void Update(const float dt) override;
 
-        void AddClusteredPass(Renderer& renderer, RenderGraph& rg);
-
       private:
         PbrRootConstants m_rc{};
         PBRData m_pbrData{};
+
+        std::unique_ptr<ClusteredLightPass> m_clusteredLightPass;
 
         PerFrame<std::unique_ptr<GPUBuffer>> m_pbrDataBuffer;
         PerFrame<std::unique_ptr<GPUBuffer>> m_environmentData;

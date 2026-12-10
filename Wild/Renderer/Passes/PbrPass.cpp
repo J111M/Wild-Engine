@@ -26,10 +26,14 @@ namespace Wild
             for (auto& buffer : m_environmentData)
                 buffer = std::make_unique<GPUBuffer>(desc);
         }
+
+        m_clusteredLightPass = std::make_unique<ClusteredLightPass>();
     }
 
     void PbrPass::Update(const float dt)
     {
+        m_clusteredLightPass->Update(dt);
+
         auto ecs = engine.GetECS();
 
         m_pbrData.numOfPointLights = engine.GetRenderer()->GetSystems().GetSystem<LightSystem>().GetPointLightCount();
@@ -53,10 +57,10 @@ namespace Wild
         m_pbrDataBuffer.Get()->Allocate(&m_pbrData, sizeof(m_pbrData));
     }
 
-    void PbrPass::AddClusteredPass(Renderer& renderer, RenderGraph& rg) {}
-
     void PbrPass::Add(Renderer& renderer, RenderGraph& rg)
     {
+        m_clusteredLightPass->Add(renderer, rg);
+
         auto* passData = rg.AllocatePassData<PbrPassData>();
         auto* deferredData = rg.GetPassData<PbrPassData, DeferredPassData>();
         auto* shadowMapData = rg.GetPassData<PbrPassData, CsmPassData>();
