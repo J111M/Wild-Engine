@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/EditorIcons.hpp"
 #include "Editor/EditorPanel.hpp"
 
 #include <functional>
@@ -12,6 +13,7 @@ namespace Wild
         ProfilerPanel() { defaultOpen = true; }
 
         const char* Name() const override { return "Profiler"; }
+        const char* Icon() const override { return WD_ICON_DIAGNOSTICS; }
         const char* Category() const override { return "Core"; }
         void OnRender() override;
 

@@ -1,37 +1,15 @@
 #include "Editor/PanelManager.hpp"
 
+#include "Editor/EditorIcons.hpp"
+
+#include <imgui_internal.h>
+
 #include <algorithm>
 #include <cstring>
 #include <utility>
 
 namespace Wild
 {
-    namespace
-    {
-        class CallbackPanel final : public EditorPanel
-        {
-          public:
-            CallbackPanel(std::string name, std::string category, std::function<void()> renderFunc)
-                : m_name(std::move(name)), m_category(std::move(category)), m_renderFunc(std::move(renderFunc))
-            {
-            }
-
-            const char* Name() const override { return m_name.c_str(); }
-            const char* Category() const override { return m_category.c_str(); }
-            void OnRender() override
-            {
-                if (m_renderFunc) m_renderFunc();
-            }
-
-            void SetCallback(std::function<void()> renderFunc) { m_renderFunc = std::move(renderFunc); }
-
-          private:
-            std::string m_name;
-            std::string m_category;
-            std::function<void()> m_renderFunc;
-        };
-    } // namespace
-
     EditorPanel* PanelManager::Register(std::unique_ptr<EditorPanel> panel)
     {
         panel->visible = panel->defaultOpen;
@@ -39,25 +17,45 @@ namespace Wild
         return m_panels.back().get();
     }
 
-    void PanelManager::AddCallbackPanel(const std::string& name, const std::string& category, std::function<void()> renderFunc)
+    void PanelManager::ResetVisibility()
     {
-        if (auto* existing = Find(name.c_str()))
-        {
-            static_cast<CallbackPanel*>(existing)->SetCallback(std::move(renderFunc));
-            return;
-        }
-        Register(std::make_unique<CallbackPanel>(name, category, std::move(renderFunc)));
+        for (auto& panel : m_panels) panel->visible = panel->defaultOpen;
     }
 
     void PanelManager::RenderPanels()
     {
+        const bool icons = EditorIconsLoaded();
+        std::string title;
+
         for (auto& panel : m_panels)
         {
             if (!panel->visible) continue;
 
+            // The ### part keeps the window id equal to the hash of the plain name
+            const char* icon = panel->Icon();
+            if (icon && icons)
+            {
+                title = icon;
+                title += "  ";
+                title += panel->Name();
+                title += "###";
+                title += panel->Name();
+            }
+            else
+                title = panel->Name();
+
+            if (std::find(m_hiddenTabBars.begin(), m_hiddenTabBars.end(), panel->Name()) != m_hiddenTabBars.end())
+            {
+                ImGuiWindowClass windowClass;
+                windowClass.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_HiddenTabBar;
+                ImGui::SetNextWindowClass(&windowClass);
+            }
+
             if (panel->NoPadding()) ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 
-            bool open = ImGui::Begin(panel->Name(), &panel->visible, panel->WindowFlags());
+            // Taking focus on appearing would override which tab the layout has in front
+            const ImGuiWindowFlags flags = panel->WindowFlags() | ImGuiWindowFlags_NoFocusOnAppearing;
+            bool open = ImGui::Begin(title.c_str(), &panel->visible, flags);
 
             if (panel->NoPadding()) ImGui::PopStyleVar();
 
@@ -68,7 +66,7 @@ namespace Wild
 
     void PanelManager::RenderWindowMenu()
     {
-        std::vector<std::string> categories = {"Core", "Systems", "Debug"};
+        std::vector<std::string> categories = {"Core", "Debug"};
         for (auto& panel : m_panels)
         {
             const std::string category = panel->Category();

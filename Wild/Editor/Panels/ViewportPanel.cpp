@@ -4,13 +4,17 @@
 #include "Core/Engine.hpp"
 #include "Core/Guid.hpp"
 #include "Editor/EditorIcons.hpp"
+#include "Editor/EditorWidgets.hpp"
 #include "Renderer/Resources/Mesh.hpp"
 #include "Renderer/Resources/Model.hpp"
+#include "Tools/AssetNaming.hpp"
 #include "Tools/Log.hpp"
 
 #include <ImGuizmo.h>
 #include <imgui.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <limits>
 
@@ -18,13 +22,73 @@ namespace Wild
 {
     namespace
     {
-        void GizmoToolButton(EditorState& state, const char* label, const char* tooltip, ImGuizmo::OPERATION op)
+        // Not in EditorIcons.hpp: U+E8A7 OpenInNewWindow
+        constexpr const char* kIconFullscreen = "\xEE\xA2\xA7";
+
+        constexpr float kToolPadding = 4.0f;
+        constexpr float kToolSpacing = 2.0f;
+        constexpr float kToolMargin = 8.0f;
+        constexpr float kSnapComboWidth = 66.0f;
+
+        float ToolSize() { return ImGui::GetFrameHeight() + 4.0f; }
+
+        float ToolWidth(const char* fallback)
         {
-            bool active = state.gizmoOperation == op;
-            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::Button(label)) state.gizmoOperation = op;
-            if (active) ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+            if (EditorIconsLoaded()) return ToolSize();
+            return std::max(ToolSize(), ImGui::CalcTextSize(fallback).x + 12.0f);
+        }
+
+        // Square button on the translucent tool background, the active one is teal
+        bool ToolButton(const char* id, const char* icon, const char* fallback, const char* tooltip, bool active)
+        {
+            const ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
+            ImGui::PushID(id);
+            ImGui::PushStyleColor(ImGuiCol_Button, active ? accent : ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? accent : ImVec4(1, 1, 1, 0.12f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, active ? accent : ImVec4(1, 1, 1, 0.18f));
+
+            const bool pressed = ImGui::Button(EditorIconsLoaded() ? icon : fallback, ImVec2(ToolWidth(fallback), ToolSize()));
+
+            ImGui::PopStyleColor(3);
+            if (tooltip) ImGui::SetItemTooltip("%s", tooltip);
+            ImGui::PopID();
+            return pressed;
+        }
+
+        void ToolBackground(const ImVec2& min, const ImVec2& max)
+        {
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            drawList->AddRectFilled(min, max, IM_COL32(16, 16, 18, 190), 4.0f);
+            drawList->AddRect(min, max, IM_COL32(255, 255, 255, 18), 4.0f);
+        }
+
+        // Dropdown of preset snap steps, any other current value stays selectable by showing as the preview
+        void SnapCombo(const char* id, const char* icon, const char* fallback, const char* tooltip, float& value,
+                       const float* presets, int presetCount)
+        {
+            char preview[32];
+            snprintf(preview, sizeof(preview), "%s %g", EditorIconsLoaded() ? icon : fallback, value);
+
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, (ToolSize() - ImGui::GetFontSize()) * 0.5f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(1, 1, 1, 0.06f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(1, 1, 1, 0.12f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(1, 1, 1, 0.16f));
+
+            ImGui::SetNextItemWidth(kSnapComboWidth);
+            if (ImGui::BeginCombo(id, preview, ImGuiComboFlags_NoArrowButton))
+            {
+                for (int i = 0; i < presetCount; i++)
+                {
+                    char item[16];
+                    snprintf(item, sizeof(item), "%g", presets[i]);
+                    if (ImGui::Selectable(item, value == presets[i])) value = presets[i];
+                }
+                ImGui::EndCombo();
+            }
+
+            ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar();
+            ImGui::SetItemTooltip("%s", tooltip);
         }
 
         // Möller-Trumbore ray/triangle test, world-space in, world-space out.
@@ -101,42 +165,101 @@ namespace Wild
 
     void ViewportPanel::OnRender()
     {
-        ImVec2 available = ImGui::GetContentRegionAvail();
+        const ImVec2 available = ImGui::GetContentRegionAvail();
+        const bool previewing = m_state.preview.IsActive();
 
-        if (m_texture && available.x > 1.0f && available.y > 1.0f)
-        {
-            ImGui::Image(m_texture, available);
+        m_pointerOverTools = false;
+        m_state.viewportHovered = false;
 
-            m_state.viewportPos = ImGui::GetItemRectMin();
-            m_state.viewportSize = ImGui::GetItemRectSize();
-            m_state.viewportHovered = ImGui::IsItemHovered();
-
-            // Models and prefabs dragged from the Assets panel spawn in the scene
-            if (ImGui::BeginDragDropTarget())
-            {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("WILD_MODEL_ASSET"))
-                    SpawnDroppedModel(static_cast<const char*>(payload->Data));
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("WILD_PREFAB_ASSET"))
-                    SpawnDroppedPrefab(static_cast<const char*>(payload->Data));
-
-                ImGui::EndDragDropTarget();
-            }
-
-            // Click-to-select, but not when that click is grabbing the gizmo
-            if (m_state.viewportHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() &&
-                !ImGuizmo::IsUsing())
-                TryPickEntity();
-        }
-        else
+        if ((!m_texture && !previewing) || available.x <= 1.0f || available.y <= 1.0f)
         {
             m_state.viewportSize = ImVec2(0.0f, 0.0f);
-            m_state.viewportHovered = false;
             ImVec2 contentMin = ImGui::GetCursorStartPos();
             ImGui::SetCursorPos(ImVec2(contentMin.x + 12.0f, contentMin.y + 40.0f));
             ImGui::TextDisabled("Waiting for the renderer's composite texture...");
+            return;
         }
 
+        // Keeps the full panel size while previewing so the camera aspect does not jump
+        m_state.viewportPos = ImGui::GetCursorScreenPos();
+        m_state.viewportSize = available;
+
+        if (previewing)
+        {
+            DrawPreview(m_state.viewportPos, available);
+            m_state.viewportHovered = ImGui::IsWindowHovered();
+            return;
+        }
+
+        ImGui::Image(m_texture, available);
+        m_state.viewportHovered = ImGui::IsItemHovered();
+
+        // Models and prefabs dragged from the Assets panel spawn in the scene
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("WILD_MODEL_ASSET"))
+                SpawnDroppedModel(static_cast<const char*>(payload->Data));
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("WILD_PREFAB_ASSET"))
+                SpawnDroppedPrefab(static_cast<const char*>(payload->Data));
+
+            ImGui::EndDragDropTarget();
+        }
+
+        // The tools are submitted after the image and overlap it, they are checked by rectangle below
         DrawGizmoToolbar();
+        DrawFpsOverlay(m_state.viewportPos, available.x, m_toolsBottom);
+
+        // Click-to-select, but not when that click is on a tool or grabbing the gizmo
+        if (m_state.viewportHovered && !m_pointerOverTools && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+            !ImGuizmo::IsOver() && !ImGuizmo::IsUsing())
+            TryPickEntity();
+    }
+
+    void ViewportPanel::DrawPreview(const ImVec2& pos, const ImVec2& size)
+    {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const bool icons = EditorIconsLoaded();
+
+        const float barHeight = ImGui::GetFrameHeight() + 6.0f;
+        const ImVec2 barMax(pos.x + size.x, pos.y + barHeight);
+        const ImVec2 areaMin(pos.x, pos.y + barHeight);
+        const ImVec2 areaMax(pos.x + size.x, pos.y + size.y);
+
+        drawList->AddRectFilled(areaMin, areaMax, IM_COL32(12, 12, 13, 255));
+        drawList->AddRectFilled(pos, barMax, ImGui::GetColorU32(ImGuiCol_MenuBarBg));
+        drawList->AddLine(ImVec2(pos.x, barMax.y - 0.5f), ImVec2(barMax.x, barMax.y - 0.5f), ImGui::GetColorU32(ImGuiCol_Border));
+
+        // Letterboxed to the texture's own aspect
+        const ImVec2 areaSize(areaMax.x - areaMin.x, areaMax.y - areaMin.y);
+        ImVec2 imageSize = areaSize;
+        const ImVec2 sourceSize = m_state.preview.size;
+        if (sourceSize.x > 0.0f && sourceSize.y > 0.0f && areaSize.x > 0.0f && areaSize.y > 0.0f)
+        {
+            const float scale = std::min(areaSize.x / sourceSize.x, areaSize.y / sourceSize.y);
+            imageSize = ImVec2(sourceSize.x * scale, sourceSize.y * scale);
+        }
+        if (imageSize.x >= 1.0f && imageSize.y >= 1.0f)
+        {
+            ImGui::SetCursorScreenPos(
+                ImVec2(areaMin.x + (areaSize.x - imageSize.x) * 0.5f, areaMin.y + (areaSize.y - imageSize.y) * 0.5f));
+            ImGui::Image(m_state.preview.texture, imageSize);
+        }
+
+        const char* backLabel = icons ? WD_ICON_BACK "  Back to scene" : "Back to scene";
+        const float backWidth = ImGui::CalcTextSize(backLabel).x + style.FramePadding.x * 2.0f;
+        const float buttonHeight = ImGui::GetFrameHeight();
+        const float buttonY = pos.y + (barHeight - buttonHeight) * 0.5f;
+
+        const float textY = pos.y + (barHeight - ImGui::GetFontSize()) * 0.5f;
+        drawList->PushClipRect(ImVec2(pos.x, pos.y), ImVec2(barMax.x - backWidth - 16.0f, barMax.y), true);
+        drawList->AddText(ImVec2(pos.x + 10.0f, textY), ImGui::GetColorU32(ImGuiCol_Text), m_state.preview.label.c_str());
+        drawList->PopClipRect();
+
+        ImGui::SetCursorScreenPos(ImVec2(barMax.x - backWidth - 6.0f, buttonY));
+        if (ImGui::Button(backLabel, ImVec2(backWidth, buttonHeight))) m_state.closePreview = true;
+
+        DrawFpsOverlay(pos, size.x, barHeight);
     }
 
     void ViewportPanel::SpawnDroppedModel(const char* assetPath)
@@ -148,7 +271,7 @@ namespace Wild
         ecs->AddComponent<Guid>(entity, GenerateGuid());
         ecs->AddComponent<SceneObject>(entity);
         auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0.0f), entity);
-        transform.Name = std::filesystem::path(assetPath).stem().string();
+        transform.Name = AssetDisplayName(assetPath);
 
         PlaceInFrontOfCamera(transform);
 
@@ -211,34 +334,69 @@ namespace Wild
 
     void ViewportPanel::DrawGizmoToolbar()
     {
-        ImVec2 contentMin = ImGui::GetCursorStartPos();
-        ImGui::SetCursorPos(ImVec2(contentMin.x + 8.0f, contentMin.y + 8.0f));
-        ImGui::BeginGroup();
+        const float toolSize = ToolSize();
+        const ImVec2 origin = m_state.viewportPos;
 
-        const bool icons = EditorIconsLoaded();
-        GizmoToolButton(m_state, icons ? WD_ICON_MOVE : "Move", "Move (R)", ImGuizmo::TRANSLATE);
-        ImGui::SameLine(0.0f, 4.0f);
-        GizmoToolButton(m_state, icons ? WD_ICON_ROTATE : "Rotate", "Rotate (T)", ImGuizmo::ROTATE);
-        ImGui::SameLine(0.0f, 4.0f);
-        GizmoToolButton(m_state, icons ? WD_ICON_SCALE : "Scale", "Scale (Y)", ImGuizmo::SCALE);
+        // Left, vertical: transform tools and the space toggle
+        {
+            const float width = ToolWidth("Rotate") + kToolPadding * 2.0f;
+            const float height = toolSize * 4.0f + kToolSpacing * 3.0f + 4.0f + kToolPadding * 2.0f;
+            const ImVec2 min(origin.x + kToolMargin, origin.y + kToolMargin);
+            const ImVec2 max(min.x + width, min.y + height);
+            ToolBackground(min, max);
+            m_pointerOverTools |= ImGui::IsMouseHoveringRect(min, max, false);
 
-        ImGui::SameLine(0.0f, 12.0f);
+            auto place = [&](float y) { ImGui::SetCursorScreenPos(ImVec2(min.x + kToolPadding, min.y + kToolPadding + y)); };
+            const float step = toolSize + kToolSpacing;
 
-        auto undoSystem = engine.GetUndoSystem();
+            place(0.0f);
+            if (ToolButton("move", WD_ICON_MOVE, "Move", "Move (R)", m_state.gizmoOperation == ImGuizmo::TRANSLATE))
+                m_state.gizmoOperation = ImGuizmo::TRANSLATE;
+            place(step);
+            if (ToolButton("rotate", WD_ICON_ROTATE, "Rotate", "Rotate (T)", m_state.gizmoOperation == ImGuizmo::ROTATE))
+                m_state.gizmoOperation = ImGuizmo::ROTATE;
+            place(step * 2.0f);
+            if (ToolButton("scale", WD_ICON_SCALE, "Scale", "Scale (Y)", m_state.gizmoOperation == ImGuizmo::SCALE))
+                m_state.gizmoOperation = ImGuizmo::SCALE;
 
-        ImGui::BeginDisabled(!undoSystem->CanUndo());
-        if (ImGui::Button("Undo")) undoSystem->RequestUndo();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Undo (Ctrl+Z)");
-        ImGui::EndDisabled();
+            const bool world = m_state.gizmoMode == ImGuizmo::WORLD;
+            place(step * 3.0f + 4.0f);
+            if (ToolButton("space",
+                           world ? WD_ICON_GLOBE : WD_ICON_MODEL,
+                           world ? "World" : "Local",
+                           world ? "World space, click for local" : "Local space, click for world",
+                           false))
+                m_state.gizmoMode = world ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
+        }
 
-        ImGui::SameLine(0.0f, 4.0f);
+        // Right, horizontal: snapping and fullscreen
+        {
+            const float width = ToolWidth("Snap") + kSnapComboWidth * 3.0f + ToolWidth("Full") + kToolSpacing * 4.0f + kToolPadding * 2.0f;
+            const float height = toolSize + kToolPadding * 2.0f;
+            const ImVec2 min(origin.x + m_state.viewportSize.x - kToolMargin - width, origin.y + kToolMargin);
+            const ImVec2 max(min.x + width, min.y + height);
+            ToolBackground(min, max);
+            m_pointerOverTools |= ImGui::IsMouseHoveringRect(min, max, false);
+            m_toolsBottom = max.y - origin.y;
 
-        ImGui::BeginDisabled(!undoSystem->CanRedo());
-        if (ImGui::Button("Redo")) undoSystem->RequestRedo();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Redo (Ctrl+Y)");
-        ImGui::EndDisabled();
+            static const float translationSteps[] = {0.1f, 0.25f, 0.5f, 1.0f, 2.0f, 5.0f, 10.0f};
+            static const float rotationSteps[] = {1.0f, 5.0f, 15.0f, 30.0f, 45.0f, 90.0f};
+            static const float scaleSteps[] = {0.01f, 0.05f, 0.1f, 0.25f, 0.5f, 1.0f};
 
-        ImGui::EndGroup();
+            ImGui::SetCursorScreenPos(ImVec2(min.x + kToolPadding, min.y + kToolPadding));
+            if (ToolButton("snap", WD_ICON_SNAP, "Snap", "Snapping (hold Ctrl to flip while dragging)", m_state.snapEnabled))
+                m_state.snapEnabled = !m_state.snapEnabled;
+
+            ImGui::SameLine(0.0f, kToolSpacing);
+            SnapCombo("##snapMove", WD_ICON_MOVE, "T", "Move snap", m_state.snapTranslation, translationSteps, 7);
+            ImGui::SameLine(0.0f, kToolSpacing);
+            SnapCombo("##snapRotate", WD_ICON_ROTATE, "R", "Rotation snap, in degrees", m_state.snapRotation, rotationSteps, 6);
+            ImGui::SameLine(0.0f, kToolSpacing);
+            SnapCombo("##snapScale", WD_ICON_SCALE, "S", "Scale snap", m_state.snapScale, scaleSteps, 6);
+
+            ImGui::SameLine(0.0f, kToolSpacing);
+            if (ToolButton("fullscreen", kIconFullscreen, "Full", "Fullscreen viewport (Ctrl+F)", false)) m_fullscreen = true;
+        }
 
         if (m_state.viewportHovered && !ImGuizmo::IsUsing() && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
         {
@@ -246,5 +404,27 @@ namespace Wild
             if (ImGui::IsKeyPressed(ImGuiKey_T)) m_state.gizmoOperation = ImGuizmo::ROTATE;
             if (ImGui::IsKeyPressed(ImGuiKey_Y)) m_state.gizmoOperation = ImGuizmo::SCALE;
         }
+    }
+
+    void ViewportPanel::DrawFpsOverlay(const ImVec2& pos, float width, float topOffset)
+    {
+        const float fps = ImGui::GetIO().Framerate;
+        const float ms = ImGui::GetIO().DeltaTime * 1000.0f;
+
+        char text[64];
+        snprintf(text, sizeof(text), "%.1f fps | %.2f ms", fps, ms);
+
+        // Muted unless the frame rate drops
+        ImU32 color = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+        if (fps < 30.0f) color = IM_COL32(255, 102, 102, 255);
+        else if (fps < 55.0f) color = IM_COL32(255, 217, 51, 255);
+
+        const ImVec2 textSize = ImGui::CalcTextSize(text);
+        const ImVec2 min(pos.x + width - kToolMargin - textSize.x - 10.0f, pos.y + topOffset + 4.0f);
+        const ImVec2 max(pos.x + width - kToolMargin, min.y + textSize.y + 4.0f);
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        drawList->AddRectFilled(min, max, IM_COL32(16, 16, 18, 150), 3.0f);
+        drawList->AddText(ImVec2(min.x + 5.0f, min.y + 2.0f), color, text);
     }
 } // namespace Wild

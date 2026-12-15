@@ -66,6 +66,7 @@ namespace Wild
 
         ID3D12Resource* GetResource() { return m_resource->Handle().Get(); }
         TextureDesc GetDesc() { return m_desc; }
+        D3D12_RESOURCE_STATES GetState() const { return m_resource->GetCurrentState(); }
 
         uint32_t Width() const { return m_desc.width; }
         uint32_t Height() const { return m_desc.height; }

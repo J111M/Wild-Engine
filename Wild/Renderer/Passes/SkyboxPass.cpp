@@ -1,4 +1,5 @@
 #include "Renderer/Passes/SkyboxPass.hpp"
+#include "Editor/SettingsUI.hpp"
 #include "Renderer/Passes/OceanPass.hpp"
 #include "Renderer/Resources/LightTypes.hpp"
 
@@ -50,10 +51,9 @@ namespace Wild
     {
         auto ecs = engine.GetECS();
 
-        engine.GetImGui()->AddPanel("Debug skybox", [this]() {
+        engine.GetImGui()->SetRenderSettings("Skybox", 4, [this]() {
             int skyMode = m_debugSkyboxMode;
-            if (ImGui::SliderInt("Debug mode", &skyMode, 0, 6)) { m_debugSkyboxMode = skyMode; }
-            ImGui::Image((ImTextureID)m_brdfLut->GetSrv()->GetGpuHandle().ptr, ImVec2(150, 150));
+            if (SettingsUI::SliderInt("Debug Mode", &skyMode, 0, 6)) { m_debugSkyboxMode = skyMode; }
         });
 
         auto view = ecs->View<DirectionalLight>();

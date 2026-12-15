@@ -1,4 +1,5 @@
 #include "Renderer/Passes/PbrPass.hpp"
+#include "Editor/SettingsUI.hpp"
 #include "Renderer/Passes/DDGIPass.hpp"
 #include "Renderer/Passes/DeferredPass.hpp"
 
@@ -38,10 +39,10 @@ namespace Wild
 
         m_pbrData.numOfPointLights = engine.GetRenderer()->GetSystems().GetSystem<LightSystem>().GetPointLightCount();
 
-        engine.GetImGui()->AddPanel("Pbr settings", [this]() {
-            const char* debugModes[] = {"None", "Albedo", "Normals", "Roughness", "Metallic", "AO", "Depth"};
+        engine.GetImGui()->SetRenderSettings("Lighting", 0, [this]() {
+            const char* debugModes[] = {"None", "Shadow Mask", "Normals", "Direct + Albedo", "IBL Instead of DDGI", "DDGI Irradiance", "Depth"};
 
-            ImGui::Combo("Debug view Mode", (int*)&m_pbrData.viewMode, debugModes, IM_ARRAYSIZE(debugModes));
+            SettingsUI::Combo("Debug View Mode", (int*)&m_pbrData.viewMode, debugModes, IM_ARRAYSIZE(debugModes));
         });
 
         auto view = ecs->View<DirectionalLight>();

@@ -51,7 +51,16 @@ namespace Wild
             previousTime = currentTime;
 
             m_camera.Input(*m_window.get(), m_window->GetWidth(), m_window->GetHeight(), deltaTime);
-            m_camera.UpdateMatrix(glm::radians(70.0f), m_window->AspectRatio(), 0.1f, 200.0f);
+            // The editor stretches the image into the viewport panel, so project with the panel's aspect
+            float aspect = m_window->AspectRatio();
+#ifdef NDEBUG
+            if (!m_imguiCore->IsFullScreen())
+            {
+                const ImVec2 panelSize = m_imguiCore->GetState().viewportSize;
+                if (panelSize.x >= 1.0f && panelSize.y >= 1.0f) aspect = panelSize.x / panelSize.y;
+            }
+#endif
+            m_camera.UpdateMatrix(glm::radians(70.0f), aspect, 0.1f, 200.0f);
 
             // Check if the window is resized before calling a new frame
             if (m_gfxContext->ResizeWindow()) { m_renderer->FlushResources(); }
@@ -62,9 +71,9 @@ namespace Wild
             m_imguiCore->Prepare();
 
             // Debug variables
-            m_imguiCore->Watch("Frame time: ", &frameTime);
-            m_imguiCore->Watch("delta time: ", &deltaTime);
-            m_imguiCore->Watch("FPS: ", &m_fps);
+            m_imguiCore->Watch("Frame Time (ms)", &frameTime);
+            m_imguiCore->Watch("Delta Time", &deltaTime);
+            m_imguiCore->Watch("FPS", &m_fps);
 #endif
 
             // Step physics before the renderer so this frame's simulated transforms

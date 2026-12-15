@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/EditorIcons.hpp"
 #include "Editor/EditorPanel.hpp"
 #include "Editor/EditorState.hpp"
 
@@ -17,6 +18,7 @@ namespace Wild
         { defaultOpen = true; }
 
         const char* Name() const override { return "Debug"; }
+        const char* Icon() const override { return WD_ICON_BUG; }
         const char* Category() const override { return "Debug"; }
         void OnRender() override;
 

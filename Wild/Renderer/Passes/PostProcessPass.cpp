@@ -1,4 +1,5 @@
 #include "Renderer/Passes/PostProcessPass.hpp"
+#include "Editor/SettingsUI.hpp"
 #include "Renderer/Passes/PbrPass.hpp"
 #include "Renderer/Passes/SkyboxPass.hpp"
 
@@ -17,19 +18,19 @@ namespace Wild
     {
         m_fogTime += m_windSpeed * dt;
 
-        engine.GetImGui()->AddPanel("Volumetric Fog Settings", [this]() {
-            ImGui::Checkbox("Enable volumetrics", &m_enabledVolumetricFog);
-            ImGui::SliderFloat("Step Count", &m_volumetricRC.stepCount, 1, 256);
-            ImGui::SliderFloat("Step Size", &m_volumetricRC.stepSize, 0.1f, 2.0f);
-            ImGui::SliderFloat("Scattering Density", &m_volumetricRC.scatteringDensity, 0.0f, 2.0f);
-            ImGui::SliderFloat("Density", &m_volumetricRC.density, 0.0f, 0.2f);
-            ImGui::ColorEdit3("Scattering Color", &m_volumetricRC.scatteringColor[0]);
-            ImGui::ColorEdit3("Sun Color", &m_volumetricRC.sunColorIntensity[0]);
-            ImGui::SliderFloat("Sun Intensity", &m_volumetricRC.sunColorIntensity.w, 0.001f, 2.0f);
-            ImGui::SliderFloat("Anisotropy", &m_volumetricRC.anisotropy, 0.001f, 0.99f);
-            ImGui::SliderFloat3("Wind direction", &m_volumetricRC.windDirectionTime[0], -1.0f, 1.0f);
-            ImGui::SliderFloat("Wind speed", &m_windSpeed, 0.0f, 5.0f);
-            ImGui::SliderFloat("Wind noise scale", &m_volumetricRC.noiseScale, 1.0f, 500.0f);
+        engine.GetImGui()->SetRenderSettings("Volumetric Fog", 5, [this]() {
+            SettingsUI::Checkbox("Enable Volumetrics", &m_enabledVolumetricFog);
+            SettingsUI::SliderFloat("Step Count", &m_volumetricRC.stepCount, 1, 256);
+            SettingsUI::SliderFloat("Step Size", &m_volumetricRC.stepSize, 0.1f, 2.0f);
+            SettingsUI::SliderFloat("Scattering Density", &m_volumetricRC.scatteringDensity, 0.0f, 2.0f);
+            SettingsUI::SliderFloat("Density", &m_volumetricRC.density, 0.0f, 0.2f);
+            SettingsUI::ColorEdit3("Scattering Color", &m_volumetricRC.scatteringColor[0]);
+            SettingsUI::ColorEdit3("Sun Color", &m_volumetricRC.sunColorIntensity[0]);
+            SettingsUI::SliderFloat("Sun Intensity", &m_volumetricRC.sunColorIntensity.w, 0.001f, 2.0f);
+            SettingsUI::SliderFloat("Anisotropy", &m_volumetricRC.anisotropy, 0.001f, 0.99f);
+            SettingsUI::SliderFloat3("Wind Direction", &m_volumetricRC.windDirectionTime[0], -1.0f, 1.0f);
+            SettingsUI::SliderFloat("Wind Speed", &m_windSpeed, 0.0f, 5.0f);
+            SettingsUI::SliderFloat("Wind Noise Scale", &m_volumetricRC.noiseScale, 1.0f, 500.0f);
         });
 
         m_volumetricRC.windDirectionTime.a = m_fogTime;

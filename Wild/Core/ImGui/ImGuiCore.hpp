@@ -15,6 +15,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Wild
 {
@@ -24,6 +25,7 @@ namespace Wild
     class ViewportPanel;
     class ProfilerPanel;
     class AssetBrowserPanel;
+    class RenderingPanel;
 
     class ImguiCore
     {
@@ -39,7 +41,8 @@ namespace Wild
         // Displays a live value in the Debug panel, cheap to call every frame
         template <typename T> void Watch(const std::string& name, T* value);
 
-        void AddPanel(const std::string& name, std::function<void()> renderFunc);
+        // Adds or updates a section in the Rendering tab, draw its settings with SettingsUI
+        void SetRenderSettings(const std::string& name, int order, std::function<void()> drawSettings);
 
         void DrawGizmo(const glm::mat4& view, const glm::mat4& projection);
 
@@ -65,8 +68,10 @@ namespace Wild
         void DrawMenuBar();
         void DrawSaveSceneMenu();
         void DrawOpenSceneMenu();
+        void DrawToolbar();
         void DrawStatsBar();
         void BuildDefaultLayout(ImGuiID dockspaceId);
+        void ResetLayout();
         void ApplyPendingSceneLoad();
         void HandleCopyPasteShortcuts();
 
@@ -79,11 +84,23 @@ namespace Wild
         ViewportPanel* m_viewportPanel = nullptr;
         ProfilerPanel* m_profilerPanel = nullptr;
         AssetBrowserPanel* m_assetBrowserPanel = nullptr;
+        RenderingPanel* m_renderingPanel = nullptr;
 
         std::unordered_map<std::string, std::function<void()>> m_watches;
 
         bool m_fullscreen = false;
         bool m_rebuildLayout = false;
+
+        // Panels of one dock column or row, hidden together from the toolbar
+        struct DockArea
+        {
+            std::vector<const char*> panels;
+            std::vector<EditorPanel*> hiddenByToggle;
+        };
+        DockArea m_leftArea, m_bottomArea, m_rightArea;
+
+        bool IsAreaVisible(const DockArea& area);
+        void ToggleArea(DockArea& area);
 
 #ifdef ASSETS_SOURCE_DIR
         char m_scenePathBuffer[256] = ASSETS_SOURCE_DIR "/Scenes/scene.json";

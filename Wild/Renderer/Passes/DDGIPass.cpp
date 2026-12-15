@@ -1,5 +1,7 @@
 #include "Renderer/Passes/DDGIPass.hpp"
 
+#include "Editor/SettingsUI.hpp"
+#include "Renderer/Passes/ProbeDebugPass.hpp"
 #include "Renderer/Resources/Buffer.hpp"
 #include "Systems/LightSystem.hpp"
 
@@ -160,47 +162,69 @@ namespace Wild
             }
         }
 
-        engine.GetImGui()->AddPanel("DDGI Settings", [this]() {
-            ImGui::Checkbox("Enabled", &enabled);
+        engine.GetImGui()->SetRenderSettings("Global Illumination", 2, [this]() {
+            SettingsUI::Checkbox("DDGI Enabled", &enabled);
 
             if (auto* probeSystem = engine.GetRenderer()->GetSystems().TryGetSystem<ProbeSystem>())
             {
                 float baseSpacing = probeSystem->GetBaseSpacing();
-                if (ImGui::SliderFloat("Cascade 0 Spacing", &baseSpacing, 0.25f, 8.0f, "%.2f", ImGuiSliderFlags_Logarithmic))
+                if (SettingsUI::SliderFloat("Cascade 0 Spacing", &baseSpacing, 0.25f, 8.0f, "%.2f", ImGuiSliderFlags_Logarithmic))
                 {
                     probeSystem->SetBaseSpacing(baseSpacing);
                 }
 
                 int tracedPerFrame = static_cast<int>(probeSystem->GetCascadesTracedPerFrame());
                 const int maxTracedPerFrame = static_cast<int>(probeSystem->GetMaxCascadesTracedPerFrame());
-                if (ImGui::SliderInt("Cascades Traced Per Frame", &tracedPerFrame, 1, maxTracedPerFrame))
+                if (SettingsUI::SliderInt("Cascades Traced Per Frame", &tracedPerFrame, 1, maxTracedPerFrame))
                 {
                     probeSystem->SetCascadesTracedPerFrame(static_cast<uint32_t>(tracedPerFrame));
                 }
 
-                ImGui::SliderFloat("Cascade Blend Cells", &m_cascadeBlendCells, 0.5f, 4.0f);
+                SettingsUI::SliderFloat("Cascade Blend Cells", &m_cascadeBlendCells, 0.5f, 4.0f);
 
-                if (ImGui::Button("Reset Probes")) probeSystem->Invalidate();
+                if (SettingsUI::Button("Reset Probes")) probeSystem->Invalidate();
 
                 const glm::ivec3 counts = probeSystem->GetCounts();
-                ImGui::Text("%u cascades of %d x %d x %d probes", probeSystem->GetCascadeCount(), counts.x, counts.y, counts.z);
+                SettingsUI::Value(
+                    "Probe Grid", "%u cascades of %d x %d x %d probes", probeSystem->GetCascadeCount(), counts.x, counts.y, counts.z);
                 for (uint32_t i = 0; i < probeSystem->GetCascadeCount(); ++i)
                 {
                     const float spacing = probeSystem->GetCascade(i).spacing;
                     const glm::vec3 extent = spacing * glm::vec3(counts - glm::ivec3(1));
-                    ImGui::Text("  Cascade %u: spacing %.2f, covers %.0f x %.0f x %.0f", i, spacing, extent.x, extent.y, extent.z);
+                    const std::string label = "Cascade " + std::to_string(i);
+                    SettingsUI::Value(label.c_str(), "spacing %.2f, covers %.0f x %.0f x %.0f", spacing, extent.x, extent.y, extent.z);
                 }
             }
 
-            ImGui::SliderInt("Rays Per Probe", &m_raysPerProbe, 1, static_cast<int>(ProbeSystem::MAX_RAYS_PER_PROBE));
-            ImGui::SliderFloat("Hysteresis", &m_hysteresis, 0.0f, 0.99f);
-            ImGui::SliderFloat("Max Ray Distance", &m_maxRayDistance, 1.0f, 5000.0f);
-            ImGui::SliderFloat("Intensity", &m_intensity, 0.0f, 50.0f);
-            ImGui::SliderFloat("Normal Bias", &m_normalBias, 0.0f, 0.5f);
-            ImGui::SliderFloat("View Bias", &m_viewBias, 0.0f, 0.5f);
-            ImGui::SliderFloat("Emissive Intensity", &m_emissiveIntensity, 0.0f, 200.0f);
-            ImGui::Checkbox("Random Ray Rotation", &m_randomRayRotation);
-            ImGui::Checkbox("Freeze Updates", &m_freezeUpdates);
+            SettingsUI::SliderInt("Rays Per Probe", &m_raysPerProbe, 1, static_cast<int>(ProbeSystem::MAX_RAYS_PER_PROBE));
+            SettingsUI::SliderFloat("Hysteresis", &m_hysteresis, 0.0f, 0.99f);
+            SettingsUI::SliderFloat("Max Ray Distance", &m_maxRayDistance, 1.0f, 5000.0f);
+            SettingsUI::SliderFloat("Intensity", &m_intensity, 0.0f, 50.0f);
+            SettingsUI::SliderFloat("Normal Bias", &m_normalBias, 0.0f, 0.5f);
+            SettingsUI::SliderFloat("View Bias", &m_viewBias, 0.0f, 0.5f);
+            SettingsUI::SliderFloat("Emissive Intensity", &m_emissiveIntensity, 0.0f, 200.0f);
+            SettingsUI::Checkbox("Random Ray Rotation", &m_randomRayRotation);
+            SettingsUI::Checkbox("Freeze Updates", &m_freezeUpdates);
+
+            if (auto* probePass = engine.GetRenderer()->GetRenderFeature<ProbeDebugPass>())
+            {
+                if (SettingsUI::BeginGroup("Probe Debug"))
+                {
+                    SettingsUI::Checkbox("Draw Probes", &probePass->drawProbes);
+
+                    SettingsUI::BeginDisabled(!probePass->drawProbes);
+                    SettingsUI::SliderFloat(
+                        "Probe Exposure", &probePass->irradianceExposure, 0.1f, 500.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
+                    SettingsUI::SliderFloat("Probe Size", &probePass->probeScale, 0.01f, 0.25f);
+
+                    const int maxCascade = static_cast<int>(ProbeSystem::MAX_CASCADES) - 1;
+                    SettingsUI::SliderInt(
+                        "Probe Cascade", &probePass->debugCascade, -1, maxCascade, probePass->debugCascade < 0 ? "All" : "%d");
+                    SettingsUI::EndDisabled();
+
+                    SettingsUI::EndGroup();
+                }
+            }
         });
     }
 

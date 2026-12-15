@@ -1,4 +1,5 @@
 #include "Renderer/Passes/OceanPass.hpp"
+#include "Editor/SettingsUI.hpp"
 #include "Renderer/Passes/PbrPass.hpp"
 
 #include "Renderer/Resources/Mesh.hpp"
@@ -59,8 +60,8 @@ namespace Wild
 
     void OceanPass::Update(const float dt)
     {
-        engine.GetImGui()->AddPanel("Ocean Settings", [this]() {
-            if (ImGui::Button("Enable ocean system"))
+        engine.GetImGui()->SetRenderSettings("Ocean", 6, [this]() {
+            if (SettingsUI::Button("Enable Ocean System"))
             {
                 if (m_oceanChunkSystem)
                     m_oceanChunkSystem.reset();
@@ -68,78 +69,81 @@ namespace Wild
                     m_oceanChunkSystem = std::make_unique<OceanChunkSystem>(63.80f, 17, -9);
             }
 
-            ImGui::Checkbox("Enable frustum culling ", &m_frustumCullingEnabled);
+            SettingsUI::Checkbox("Enable Frustum Culling", &m_frustumCullingEnabled);
 
-            if (ImGui::CollapsingHeader("Spectrum settings"))
+            if (SettingsUI::BeginGroup("Spectrum Settings", false))
             {
                 for (size_t i = 0; i < 2; i++)
                 {
-                    ImGui::PushID(i);
-                    ImGui::Text("Spectrum %d", i);
-                    ImGui::SliderFloat("Scale", &m_initialSpectrumRC.m_spectrumSettings[i].scale, 0.0f, 500);
-                    ImGui::SliderFloat("Angle", &m_initialSpectrumRC.m_spectrumSettings[i].angle, -3.14159f, 3.14159f);
-                    ImGui::SliderFloat("Spread Blend", &m_initialSpectrumRC.m_spectrumSettings[i].spreadBlend, 0.0f, 1.0f);
-                    ImGui::SliderFloat("Swell", &m_initialSpectrumRC.m_spectrumSettings[i].swell, 0.01f, 1.0f);
-                    ImGui::SliderFloat("Gamma", &m_initialSpectrumRC.m_spectrumSettings[i].gamma, 0.0f, 10.0f);
-                    ImGui::SliderFloat("Short Waves Fade", &m_initialSpectrumRC.m_spectrumSettings[i].shortWavesFade, 0.0f, 1.0f);
-                    ImGui::SliderFloat("Alpha", &m_initialSpectrumRC.m_spectrumSettings[i].alpha, 0.0f, 0.5);
-                    ImGui::SliderFloat("Wind speed", &m_windSpeed[i], 0.0f, 50.0);
-                    ImGui::SliderFloat("Fetch", &m_fetch[i], 1000.0f, 1000000.0);
-                    ImGui::SliderFloat("Peak omega", &m_initialSpectrumRC.m_spectrumSettings[i].peakOmega, 0.0f, 10.0f);
-                    ImGui::Separator();
-                    ImGui::PopID();
+                    const std::string spectrumName = "Spectrum " + std::to_string(i);
+                    if (!SettingsUI::BeginGroup(spectrumName.c_str())) continue;
+
+                    auto& spectrum = m_initialSpectrumRC.m_spectrumSettings[i];
+                    SettingsUI::SliderFloat("Scale", &spectrum.scale, 0.0f, 500.0f);
+                    SettingsUI::SliderFloat("Angle", &spectrum.angle, -3.14159f, 3.14159f);
+                    SettingsUI::SliderFloat("Spread Blend", &spectrum.spreadBlend, 0.0f, 1.0f);
+                    SettingsUI::SliderFloat("Swell", &spectrum.swell, 0.01f, 1.0f);
+                    SettingsUI::SliderFloat("Gamma", &spectrum.gamma, 0.0f, 10.0f);
+                    SettingsUI::SliderFloat("Short Waves Fade", &spectrum.shortWavesFade, 0.0f, 1.0f);
+                    SettingsUI::SliderFloat("Alpha", &spectrum.alpha, 0.0f, 0.5f);
+                    SettingsUI::SliderFloat("Wind Speed", &m_windSpeed[i], 0.0f, 50.0f);
+                    SettingsUI::SliderFloat("Fetch", &m_fetch[i], 1000.0f, 1000000.0f);
+                    SettingsUI::SliderFloat("Peak Omega", &spectrum.peakOmega, 0.0f, 10.0f);
+                    SettingsUI::EndGroup();
                 }
+                SettingsUI::EndGroup();
             }
 
-            static bool updateSpectrum = false;
-            ImGui::Checkbox("Recompute Initial spectrum", &updateSpectrum);
-            if (updateSpectrum) m_recomputeInitialSpectrum = true;
+            SettingsUI::Checkbox("Recompute Initial Spectrum", &m_alwaysRecomputeSpectrum);
 
-            ImGui::Separator();
-
-            if (ImGui::CollapsingHeader("Foam settings"))
+            if (SettingsUI::BeginGroup("Foam Settings", false))
             {
-                ImGui::SliderFloat("Foam Bias", &m_assembleRC.foamBias, 1.4f, 1.6f);
-                ImGui::SliderFloat("Foam Decay Rate", &m_assembleRC.foamDecayRate, 0.0f, 5.0f);
-                ImGui::SliderFloat("Foam Threshold", &m_assembleRC.foamThreshold, 0.0f, 1.0f);
-                ImGui::SliderFloat("Foam Add", &m_assembleRC.foamAdd, 0.0f, 2.0f);
-                ImGui::SliderFloat("Choppiness", &m_assembleRC.lambdaBias, 0.0f, 2.0f);
+                SettingsUI::SliderFloat("Foam Bias", &m_assembleRC.foamBias, 1.4f, 1.6f);
+                SettingsUI::SliderFloat("Foam Decay Rate", &m_assembleRC.foamDecayRate, 0.0f, 5.0f);
+                SettingsUI::SliderFloat("Foam Threshold", &m_assembleRC.foamThreshold, 0.0f, 1.0f);
+                SettingsUI::SliderFloat("Foam Add", &m_assembleRC.foamAdd, 0.0f, 2.0f);
+                SettingsUI::SliderFloat("Choppiness", &m_assembleRC.lambdaBias, 0.0f, 2.0f);
+                SettingsUI::EndGroup();
             }
 
-            if (ImGui::CollapsingHeader("Water Settings"))
+            if (SettingsUI::BeginGroup("Water Settings", false))
             {
-                ImGui::SliderFloat("Normal Scalar", &m_oceanRenderData.normalScalar, 0.0f, 30.0f);
-                ImGui::SliderFloat("Reflection Scalar", &m_oceanRenderData.reflectionScalar, 0.0f, 1.0f);
-                ImGui::SliderFloat("Wave Height Scalar", &m_oceanRenderData.waveHeightScalar, 0.0f, 5.0f);
-                ImGui::SliderFloat("Air Bubble Density", &m_oceanRenderData.airBubbleDensity, 0.0f, 5.0f);
+                SettingsUI::SliderFloat("Normal Scalar", &m_oceanRenderData.normalScalar, 0.0f, 30.0f);
+                SettingsUI::SliderFloat("Reflection Scalar", &m_oceanRenderData.reflectionScalar, 0.0f, 1.0f);
+                SettingsUI::SliderFloat("Wave Height Scalar", &m_oceanRenderData.waveHeightScalar, 0.0f, 5.0f);
+                SettingsUI::SliderFloat("Air Bubble Density", &m_oceanRenderData.airBubbleDensity, 0.0f, 5.0f);
+                SettingsUI::EndGroup();
             }
 
-            if (ImGui::CollapsingHeader("Color Settings"))
+            if (SettingsUI::BeginGroup("Color Settings", false))
             {
-                ImGui::ColorEdit4("Water Scatter Color", &m_oceanRenderData.waterScatterColor[0]);
-                ImGui::ColorEdit4("Air Bubbles Color", &m_oceanRenderData.oceanColor[0]);
-                ImGui::ColorEdit4("Foam Color", &m_oceanRenderData.foamColor[0]);
+                SettingsUI::ColorEdit4("Water Scatter Color", &m_oceanRenderData.waterScatterColor[0]);
+                SettingsUI::ColorEdit4("Air Bubbles Color", &m_oceanRenderData.oceanColor[0]);
+                SettingsUI::ColorEdit4("Foam Color", &m_oceanRenderData.foamColor[0]);
+                SettingsUI::EndGroup();
             }
 
-            if (ImGui::CollapsingHeader("Scatter Settings"))
+            if (SettingsUI::BeginGroup("Scatter Settings", false))
             {
-                ImGui::SliderFloat("Peak Scatter Strength", &m_oceanRenderData.peakScatterStrength, 0.0f, 5.0f);
-                ImGui::SliderFloat("Scatter Strength", &m_oceanRenderData.scatterStrength, 0.0f, 5.0f);
-                ImGui::SliderFloat("Scatter Shadow Strength", &m_oceanRenderData.scatterShadowStrength, 0.0f, 5.0f);
+                SettingsUI::SliderFloat("Peak Scatter Strength", &m_oceanRenderData.peakScatterStrength, 0.0f, 5.0f);
+                SettingsUI::SliderFloat("Scatter Strength", &m_oceanRenderData.scatterStrength, 0.0f, 5.0f);
+                SettingsUI::SliderFloat("Scatter Shadow Strength", &m_oceanRenderData.scatterShadowStrength, 0.0f, 5.0f);
+                SettingsUI::EndGroup();
             }
 
-            ImGui::SliderFloat("Ocean depth", &m_initialSpectrumRC.oceanDepth, 0.0f, 100.0f);
+            SettingsUI::SliderFloat("Ocean Depth", &m_initialSpectrumRC.oceanDepth, 0.0f, 100.0f);
 
-            ImGui::Separator();
             for (size_t i = 0; i < 4; i++)
             {
-                std::string name = "Length scale " + std::to_string(i);
-                if (ImGui::SliderFloat(name.c_str(), &m_lenghtScales[i], 1.0f, 1024.0f, "%.1f"))
+                const std::string name = "Length Scale " + std::to_string(i);
+                if (SettingsUI::SliderFloat(name.c_str(), &m_lenghtScales[i], 1.0f, 1024.0f, "%.1f"))
                 {
                     m_recomputeInitialSpectrum = true;
                 }
             }
         });
+
+        if (m_alwaysRecomputeSpectrum) m_recomputeInitialSpectrum = true;
 
         m_initialSpectrumRC.m_spectrumSettings[1].scale = 0.0f;
 

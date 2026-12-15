@@ -1,4 +1,5 @@
 #include "Renderer/Passes/ProceduralTerrainPass.hpp"
+#include "Editor/SettingsUI.hpp"
 #include "Renderer/Passes/GrassPass.hpp"
 
 namespace Wild
@@ -59,35 +60,37 @@ namespace Wild
 
     void ProceduralTerrainPass::Update(const float dt)
     {
-        engine.GetImGui()->AddPanel("Terrain Settings", [this]() {
-            ImGui::SliderFloat("Amplitude", &m_grc.amplitude, 0.01f, 1.0f);
-            ImGui::SliderFloat("Frequency", &m_grc.frequency, 0.001f, 0.1f);
-            ImGui::SliderFloat("Amplitude Scalar", &m_grc.amplitudeScalar, 0.01f, 1.0f);
-            ImGui::SliderFloat("Frequency Scalar", &m_grc.frequencyScalar, 0.1f, 4.0f);
-            ImGui::SliderInt("Octaves", &m_grc.octaves, 1, 12);
+        engine.GetImGui()->SetRenderSettings("Terrain", 7, [this]() {
+            SettingsUI::SliderFloat("Amplitude", &m_grc.amplitude, 0.01f, 1.0f);
+            SettingsUI::SliderFloat("Frequency", &m_grc.frequency, 0.001f, 0.1f);
+            SettingsUI::SliderFloat("Amplitude Scalar", &m_grc.amplitudeScalar, 0.01f, 1.0f);
+            SettingsUI::SliderFloat("Frequency Scalar", &m_grc.frequencyScalar, 0.1f, 4.0f);
+            SettingsUI::SliderInt("Octaves", &m_grc.octaves, 1, 12);
 
-            ImGui::SliderFloat("Noise blend: ", &m_drc.noiseBlend, 0.0f, 1.0f);
+            SettingsUI::SliderFloat("Noise Blend", &m_drc.noiseBlend, 0.0f, 1.0f);
 
-            ImGui::SliderInt("Seed: ", reinterpret_cast<int*>(&m_grc.seed), 0, 10000);
+            SettingsUI::SliderInt("Seed", reinterpret_cast<int*>(&m_grc.seed), 0, 10000);
 
-            if (ImGui::CollapsingHeader("Advanced Settings"))
+            if (SettingsUI::BeginGroup("Advanced Settings", false))
             {
-                ImGui::SliderFloat("Warp Strength", &m_grc.warpStrength, 0.0f, 2.0f);
-                ImGui::SliderFloat("Elevation Power", &m_grc.elevationPower, -4.0f, 6.0f);
-                ImGui::SliderFloat("Ridge Blend", &m_grc.ridgeBlend, 0.0f, 4.0f);
-                ImGui::SliderFloat("Valley Strength", &m_grc.valleyScalar, -2.0f, 20.0f);
-                ImGui::SliderFloat("Water Level", &m_grc.waterLevel, -0.6f, 0.6f);
-                ImGui::SliderFloat("Warp scalar", &m_grc.warpScalar, 0.0f, 2.5f);
-                ImGui::SliderFloat("Fallof scalar", &m_grc.fallOffScalar, 0.0f, 2.5f);
-                m_drc.waterLevel = m_grc.waterLevel;
+                SettingsUI::SliderFloat("Warp Strength", &m_grc.warpStrength, 0.0f, 2.0f);
+                SettingsUI::SliderFloat("Elevation Power", &m_grc.elevationPower, -4.0f, 6.0f);
+                SettingsUI::SliderFloat("Ridge Blend", &m_grc.ridgeBlend, 0.0f, 4.0f);
+                SettingsUI::SliderFloat("Valley Strength", &m_grc.valleyScalar, -2.0f, 20.0f);
+                SettingsUI::SliderFloat("Water Level", &m_grc.waterLevel, -0.6f, 0.6f);
+                SettingsUI::SliderFloat("Warp Scalar", &m_grc.warpScalar, 0.0f, 2.5f);
+                SettingsUI::SliderFloat("Falloff Scalar", &m_grc.fallOffScalar, 0.0f, 2.5f);
+                SettingsUI::EndGroup();
             }
 
-            if (ImGui::Button("Generate new terrain")) { m_shouldGenerateChunks = true; }
+            if (SettingsUI::Button("Generate New Terrain")) { m_shouldGenerateChunks = true; }
 
-            ImGui::Checkbox("Repeat generation", &m_keepGeneratingTerrain);
-
-            if (m_keepGeneratingTerrain) { m_shouldGenerateChunks = true; }
+            SettingsUI::Checkbox("Repeat Generation", &m_keepGeneratingTerrain);
         });
+
+        // These must run while the section is collapsed or filtered out too
+        m_drc.waterLevel = m_grc.waterLevel;
+        if (m_keepGeneratingTerrain) m_shouldGenerateChunks = true;
     }
 
     void ProceduralTerrainPass::Add(Renderer& renderer, RenderGraph& rg)
@@ -129,6 +132,7 @@ namespace Wild
                                 auto& transform =
                                     engine.GetECS()->AddComponent<Transform>(chunkEntity, glm::vec3(0, 0, 0), m_chunkEntity);
                                 transform.SetPosition(glm::vec3(x * 128, 0, y * 128));
+                                transform.Name = "Terrain Chunk " + std::to_string(x) + "," + std::to_string(y);
 
                                 auto& chunk = engine.GetECS()->AddComponent<TerrainChunk>(chunkEntity);
                                 desc.name = "Chunk number X: " + std::to_string(x) + " | Y: " + std::to_string(y);

@@ -13,6 +13,9 @@ namespace Wild
         virtual const char* Category() const { return "Core"; }
         virtual void OnRender() = 0;
 
+        // Glyph from EditorIcons.hpp shown in front of the tab title
+        virtual const char* Icon() const { return nullptr; }
+
         virtual ImGuiWindowFlags WindowFlags() const { return ImGuiWindowFlags_None; }
 
         virtual bool NoPadding() const { return false; }

@@ -1,4 +1,5 @@
 #include "Renderer/Passes/DeferredPass.hpp"
+#include "Editor/SettingsUI.hpp"
 #include "Renderer/Passes/GrassPass.hpp"
 
 #include "Renderer/Resources/LightTypes.hpp"
@@ -120,32 +121,32 @@ namespace Wild
         const bool meshShaderPathAvailable = MeshShaderCullingPass::IsSupported();
         const bool clusterDebugAvailable = SupportsClusterDebugView();
 
-        engine.GetImGui()->AddPanel("Geometry settings", [this, meshShaderPathAvailable, clusterDebugAvailable]() {
-            ImGui::BeginDisabled(!clusterDebugAvailable);
-            ImGui::Checkbox("Mesh cluster debug view", &m_meshletDebugView);
-            ImGui::EndDisabled();
+        engine.GetImGui()->SetRenderSettings("Geometry", 3, [this, meshShaderPathAvailable, clusterDebugAvailable]() {
+            SettingsUI::BeginDisabled(!clusterDebugAvailable);
+            SettingsUI::Checkbox("Mesh Cluster Debug View", &m_meshletDebugView);
+            SettingsUI::EndDisabled();
 
             if (!clusterDebugAvailable)
             {
-                ImGui::TextUnformatted("This device builds no meshlets, there are no clusters to colour");
+                SettingsUI::Note("This device builds no meshlets, there are no clusters to colour");
                 return;
             }
 
             if (!meshShaderPathAvailable)
             {
-                ImGui::TextUnformatted("Mesh shaders unsupported, running the vertex path");
+                SettingsUI::Note("Mesh shaders unsupported, running the vertex path");
                 return;
             }
 
-            ImGui::Checkbox("Force vertex path", &m_forceVertexPath);
+            SettingsUI::Checkbox("Force Vertex Path", &m_forceVertexPath);
 
-            ImGui::BeginDisabled(m_forceVertexPath);
-            ImGui::Checkbox("Use amplification shader", &m_meshShaderCulling.UseAmplificationShader());
+            SettingsUI::BeginDisabled(m_forceVertexPath);
+            SettingsUI::Checkbox("Use Amplification Shader", &m_meshShaderCulling.UseAmplificationShader());
 
-            ImGui::BeginDisabled(!m_meshShaderCulling.UseAmplificationShader());
-            ImGui::Checkbox("Freeze culling", &m_meshShaderCulling.FreezeCulling());
-            ImGui::EndDisabled();
-            ImGui::EndDisabled();
+            SettingsUI::BeginDisabled(!m_meshShaderCulling.UseAmplificationShader());
+            SettingsUI::Checkbox("Freeze Culling", &m_meshShaderCulling.FreezeCulling());
+            SettingsUI::EndDisabled();
+            SettingsUI::EndDisabled();
         });
     }
 

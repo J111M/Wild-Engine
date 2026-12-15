@@ -1,4 +1,5 @@
 #include "Renderer/Passes/ProceduralGrass/IndirectGrass.hpp"
+#include "Editor/SettingsUI.hpp"
 #include "Renderer/Passes/ProceduralTerrainPass.hpp"
 
 namespace Wild
@@ -81,6 +82,7 @@ namespace Wild
         m_chunkEntity = engine.GetECS()->CreateEntity();
         auto& transform = engine.GetECS()->AddComponent<Transform>(m_chunkEntity, glm::vec3(0, 0, 0), m_chunkEntity);
         transform.SetPosition(glm::vec3(-64, 0, -64));
+        transform.Name = "Grass";
     }
 
     void IndirectGrass::Add(Renderer& renderer, RenderGraph& rg)
@@ -98,14 +100,14 @@ namespace Wild
         auto& device = engine.GetGfxContext();
         auto& ecs = engine.GetECS();
 
-        engine.GetImGui()->AddPanel("Grass Settings", [this]() {
-            ImGui::SliderFloat("Wind Strength", &m_windData.windStrength, 0.01f, 20.0f);
-            ImGui::SliderFloat("Octaves", &m_windData.octaves, 0.1, 1);
-            ImGui::SliderFloat("Frequency", &m_windData.frequency, 0.01f, 0.4f);
-            ImGui::SliderFloat("Amplitude", &m_windData.amplitude, 0.01f, 1.0f);
-            ImGui::SliderFloat2("Wind Direction", &m_windData.windDirection.x, -10.0f, 10.0f);
+        engine.GetImGui()->SetRenderSettings("Grass", 8, [this]() {
+            SettingsUI::SliderFloat("Wind Strength", &m_windData.windStrength, 0.01f, 20.0f);
+            SettingsUI::SliderFloat("Octaves", &m_windData.octaves, 0.1f, 1.0f);
+            SettingsUI::SliderFloat("Frequency", &m_windData.frequency, 0.01f, 0.4f);
+            SettingsUI::SliderFloat("Amplitude", &m_windData.amplitude, 0.01f, 1.0f);
+            SettingsUI::SliderFloat2("Wind Direction", &m_windData.windDirection.x, -10.0f, 10.0f);
 
-            if (ImGui::Button("Recompute blades")) { m_recomputeGrassBlades = true; }
+            if (SettingsUI::Button("Recompute Blades")) { m_recomputeGrassBlades = true; }
         });
 
         m_windDataBuffer[device->GetBackBufferIndex()]->Allocate(&m_windData, sizeof(m_windData));

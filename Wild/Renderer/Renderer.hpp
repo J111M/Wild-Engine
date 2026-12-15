@@ -19,6 +19,7 @@
 namespace Wild
 {
     class Renderer;
+    class TexturePreview;
 
     class RenderFeature : public NonCopyable
     {
@@ -53,6 +54,9 @@ namespace Wild
 
         void FlushResources();
 
+        // Editor previews of the render graph textures
+        TexturePreview& GetTexturePreview() { return *m_texturePreview; }
+
         void AddLine(const glm::vec3& a, const glm::vec3& b, const glm::vec3& color = {1, 1, 1});
         void AddAABB(const glm::vec3& min, const glm::vec3& max, const glm::vec3& color = {1, 1, 1});
 
@@ -81,6 +85,7 @@ namespace Wild
 
         std::vector<std::unique_ptr<RenderFeature>> m_renderFeatures;
         std::shared_ptr<TransientResourceCache> m_resourceCache;
+        std::unique_ptr<TexturePreview> m_texturePreview;
 
         std::unordered_map<std::string, std::shared_ptr<PipelineState>> m_pipelineCache;
 

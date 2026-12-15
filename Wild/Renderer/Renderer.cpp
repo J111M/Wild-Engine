@@ -1,5 +1,6 @@
 #include "Renderer/Renderer.hpp"
 #include "Renderer/Resources/Model.hpp"
+#include "Renderer/TexturePreview.hpp"
 
 #include "Renderer/RenderGraph/TransientResourceCache.hpp"
 
@@ -30,6 +31,7 @@ namespace Wild
         auto gfxContext = engine.GetGfxContext();
 
         m_resourceCache = std::make_shared<TransientResourceCache>();
+        m_texturePreview = std::make_unique<TexturePreview>();
         m_sceneData = std::make_unique<SceneDataBuffer>();
 
         m_systemManager.AddSystem<ProbeSystem>(glm::ivec3(24, 12, 24), 4u, 1.0f, 2u);
@@ -56,7 +58,7 @@ namespace Wild
             auto& transform = ecs->AddComponent<Transform>(entity, glm::vec3(0, 0, 0), entity);
             auto& light = ecs->AddComponent<DirectionalLight>(entity);
 
-            transform.Name = std::string("Directional light");
+            transform.Name = "Directional Light";
 
             light.direction = glm::vec4(0.64f, -0.76f, 0.13f, 2.0f);
 
@@ -93,6 +95,9 @@ namespace Wild
 
         rg.Compile();
         rg.Execute();
+
+        // Editor previews, after Execute so every texture holds its final contents of this frame
+        m_texturePreview->Render(list, *this, *m_resourceCache);
 
         if (compositeOverride)
         {

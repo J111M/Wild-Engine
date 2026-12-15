@@ -196,6 +196,7 @@ namespace Wild
 
         /// Initial spectrum
         bool m_recomputeInitialSpectrum = true;
+        bool m_alwaysRecomputeSpectrum = false;
         std::unique_ptr<GPUBuffer> m_gaussianDistribution{};
         InitialSpectrumRootConstants m_initialSpectrumRC{};
 

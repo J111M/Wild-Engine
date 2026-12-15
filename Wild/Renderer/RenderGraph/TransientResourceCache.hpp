@@ -34,6 +34,9 @@ namespace Wild
 
         Texture& GetOrCreateTexture(const std::string& key, const TextureDesc& desc);
 
+        // Read only, unlike GetOrCreateTexture it doesn't touch lifetimes
+        template <typename Fn> void ForEachTexture(Fn&& fn) const;
+
       private:
         template <typename AnyType> void AddResource(const std::string& key, AnyType *args);
 
@@ -138,6 +141,17 @@ namespace Wild
             m_resources.erase(key);
 
             WD_INFO("Deallocated Transient resource: {0}", key.c_str());
+        }
+    }
+
+    template <typename Fn> inline void TransientResourceCache::ForEachTexture(Fn&& fn) const
+    {
+        for (const auto& resource : m_resources)
+        {
+            if (auto texture = std::any_cast<std::shared_ptr<Texture>>(&resource.second))
+            {
+                if (*texture) fn(resource.first, **texture);
+            }
         }
     }
 

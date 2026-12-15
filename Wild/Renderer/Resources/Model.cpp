@@ -1,5 +1,6 @@
 #include "Model.hpp"
 
+#include "Tools/AssetNaming.hpp"
 #include "Tools/TangentGeneration/MikktDataExtractor.hpp"
 
 #include <glm/gtc/type_ptr.hpp>
@@ -14,16 +15,42 @@
 
 #include "Tools/log.hpp"
 
+#include <initializer_list>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <variant>
 
 namespace Wild
 {
+    namespace
+    {
+        // Mesh and material names are exporter data, treat them as plain text
+        std::string ToString(std::string_view text) { return std::string(text); }
+
+        // Empty when every candidate is an exporter name like "Object_2"
+        std::string FirstMeaningfulName(std::initializer_list<std::string> candidates)
+        {
+            for (const auto& name : candidates)
+                if (!IsGenericName(name)) return name;
+            return {};
+        }
+    } // namespace
+
     Model::Model(std::filesystem::path filePath, Entity parent)
     {
         m_filePath = filePath.parent_path().string() + "/";
         m_sourcePath = filePath.string();
+        m_displayName = AssetDisplayName(filePath);
+        if (m_displayName.empty()) m_displayName = "Model";
+
+        // An owner that already has a name keeps it, it may come from a saved scene
+        auto& registry = engine.GetECS()->GetRegistry();
+        if (parent != entt::null && registry.valid(parent))
+        {
+            auto* ownerTransform = registry.try_get<Transform>(parent);
+            if (ownerTransform && ownerTransform->Name.empty()) ownerTransform->Name = m_displayName;
+        }
 
         // Assets that list an extension as required fail to parse unless it is enabled here
         constexpr auto extensions = fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_lights_punctual |
@@ -59,13 +86,37 @@ namespace Wild
         }
     }
 
-    void Model::LoadNode(fastgltf::Asset& model, uint32_t nodeIndex, Entity parent)
+    // Node names win over mesh names, which are often shared data names ("Plane.498" for "ship_pinnace_hull")
+    std::string Model::MeshNodeName(fastgltf::Asset& model, const fastgltf::Node& node)
+    {
+        const auto& mesh = model.meshes[node.meshIndex.value()];
+
+        std::string material;
+        if (mesh.primitives.size() == 1 && mesh.primitives[0].materialIndex.has_value())
+            material = ToString(model.materials[mesh.primitives[0].materialIndex.value()].name);
+
+        std::string name = FirstMeaningfulName({ToString(node.name), ToString(mesh.name), material});
+        if (name.empty()) name = m_displayName + " " + std::to_string(++m_fallbackCount);
+        return name;
+    }
+
+    std::string Model::PlainNodeName(const fastgltf::Node& node, uint32_t depth)
+    {
+        std::string name = ToString(node.name);
+        if (!IsGenericName(name)) return name;
+
+        if (depth == 0) return m_displayName + " root";
+        return m_displayName + " group " + std::to_string(++m_fallbackCount);
+    }
+
+    void Model::LoadNode(fastgltf::Asset& model, uint32_t nodeIndex, Entity parent, uint32_t depth)
     {
         auto& node = model.nodes[nodeIndex];
         auto nodeEntity = engine.GetECS()->CreateEntity();
 
         auto& transform = engine.GetECS()->AddComponent<Transform>(nodeEntity, glm::vec3(0, 0, 0), nodeEntity);
-        transform.Name = node.name;
+        const std::string nodeName = node.meshIndex.has_value() ? MeshNodeName(model, node) : PlainNodeName(node, depth);
+        transform.Name = nodeName;
 
         if (parent != entt::null) { transform.SetParent(parent); }
 
@@ -75,7 +126,7 @@ namespace Wild
 
         // Recurse over child nodes, they are parented to this node so its transform is applied to them
         for (const auto childIndex : node.children)
-            LoadNode(model, static_cast<uint32_t>(childIndex), nodeEntity);
+            LoadNode(model, static_cast<uint32_t>(childIndex), nodeEntity, depth + 1);
 
         if (!node.meshIndex.has_value())
         {
@@ -101,15 +152,27 @@ namespace Wild
                 if (engine.GetGfxContext()->GetCapabilities().SupportsRayTracing()) { AddMeshToTlas(*meshResource, transform); }
             }
             else
-                LoadPrimitive(model, primitive, nodeEntity, cacheKey);
+            {
+                std::string partName;
+                if (primitive.materialIndex.has_value())
+                {
+                    std::string material = ToString(model.materials[primitive.materialIndex.value()].name);
+                    if (!IsGenericName(material)) partName = material;
+                }
+                if (partName.empty()) partName = nodeName + " part " + std::to_string(primitiveIndex); // Already incremented, so 1 based
+
+                LoadPrimitive(model, primitive, nodeEntity, cacheKey, partName);
+            }
         }
     }
 
-    void Model::LoadPrimitive(fastgltf::Asset& model, fastgltf::Primitive& primitive, Entity parent, const std::string& cacheKey)
+    void Model::LoadPrimitive(fastgltf::Asset& model, fastgltf::Primitive& primitive, Entity parent, const std::string& cacheKey,
+                              const std::string& name)
     {
         auto primitiveEntity = engine.GetECS()->CreateEntity();
 
         auto& transform = engine.GetECS()->AddComponent<Transform>(primitiveEntity, glm::vec3(0, 0, 0), primitiveEntity);
+        transform.Name = name;
 
         if (parent != entt::null) { transform.SetParent(parent); }
 

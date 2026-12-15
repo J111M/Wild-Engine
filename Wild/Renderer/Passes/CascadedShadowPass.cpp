@@ -1,4 +1,5 @@
 #include "Renderer/Passes/CascadedShadowPass.hpp"
+#include "Editor/SettingsUI.hpp"
 #include "Renderer/Passes/ProceduralTerrainPass.hpp"
 #include "Renderer/Resources/LightTypes.hpp"
 #include "Renderer/Resources/Mesh.hpp"
@@ -181,24 +182,17 @@ namespace Wild
                         renderer.AddLine(c[6], c[7], clr);
                     }
                 }
-
-                engine.GetImGui()->AddPanel("Shadowmap Textures", [this, passData]() {
-                    for (size_t i = 0; i < SHADOWMAP_CASCADES; i++)
-                    {
-                        engine.GetImGui()->DisplayTexture(passData.shadowMap[i]);
-                    }
-                });
             });
     }
 
     void CascadedShadowPass::Update(const float dt)
     {
-        engine.GetImGui()->AddPanel("Shadowmap settings", [this]() {
-            ImGui::SliderFloat("Bias value", &m_shadowBias, 0.001, 20.0f);
-            ImGui::SliderFloat("Z Mult", &m_zMult, 0.01, 20.0f);
+        engine.GetImGui()->SetRenderSettings("Shadows", 1, [this]() {
+            SettingsUI::SliderFloat("Bias Value", &m_shadowBias, 0.001f, 20.0f);
+            SettingsUI::SliderFloat("Z Mult", &m_zMult, 0.01f, 20.0f);
 
-            if (ImGui::Button("Draw light cascaded and frustum")) { m_drawDebugFrustum = !m_drawDebugFrustum; }
-            if (ImGui::Button("Lock debug frustum")) { m_lockFrustum = !m_lockFrustum; }
+            SettingsUI::Checkbox("Draw Light Frustums", &m_drawDebugFrustum);
+            SettingsUI::Checkbox("Lock Debug Frustum", &m_lockFrustum);
         });
 
         if (m_drawDebugFrustum)

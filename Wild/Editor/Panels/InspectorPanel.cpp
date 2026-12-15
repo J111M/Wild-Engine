@@ -3,6 +3,7 @@
 #include "Core/Engine.hpp"
 #include "Core/Transform.hpp"
 #include "Editor/EditorWidgets.hpp"
+#include "Editor/Panels/HierarchyPanel.hpp"
 #include "Renderer/Passes/PbrPass.hpp"
 #include "Renderer/Resources/Mesh.hpp"
 #include "Systems/Physics/PhysicsTypes.hpp"
@@ -10,6 +11,11 @@
 #include <imgui.h>
 
 #include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <cfloat>
+#include <cstdio>
+#include <cstring>
 
 namespace Wild
 {
@@ -258,6 +264,25 @@ namespace Wild
         }
     } // namespace
 
+    void InspectorPanel::DrawEmptyState()
+    {
+        const char* title = "No entity selected";
+        const char* hint = "Select an entity in the Scene Outliner";
+
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const ImVec2 titleSize = ImGui::CalcTextSize(title);
+        const ImVec2 hintSize = ImGui::CalcTextSize(hint);
+        const float blockHeight = titleSize.y + ImGui::GetStyle().ItemSpacing.y + hintSize.y;
+
+        const ImVec2 start = ImGui::GetCursorPos();
+        ImGui::SetCursorPos(ImVec2(start.x + std::max(0.0f, (avail.x - titleSize.x) * 0.5f),
+                                   start.y + std::max(0.0f, (avail.y - blockHeight) * 0.5f)));
+        ImGui::TextDisabled("%s", title);
+
+        ImGui::SetCursorPosX(start.x + std::max(0.0f, (avail.x - hintSize.x) * 0.5f));
+        ImGui::TextDisabled("%s", hint);
+    }
+
     void InspectorPanel::OnRender()
     {
         auto ecs = engine.GetECS();
@@ -265,102 +290,145 @@ namespace Wild
 
         if (m_state.selectedEntity == entt::null || !registry.valid(m_state.selectedEntity))
         {
-            ImGui::TextDisabled("No entity selected");
+            DrawEmptyState();
             return;
         }
 
         const Entity selected = m_state.selectedEntity;
 
-        if (ecs->HasComponent<Transform>(selected))
+        if (auto* transform = registry.try_get<Transform>(selected))
         {
-            auto& transform = registry.get<Transform>(selected);
-            ImGui::Text("%s", transform.Name.empty() ? "Empty Gameobject" : transform.Name.c_str());
+            // The buffer follows the entity until the user starts typing
+            if (!m_nameActive) snprintf(m_nameBuffer, sizeof(m_nameBuffer), "%s", transform->Name.c_str());
+
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputTextWithHint("##EntityName", EntityDisplayLabel(registry, selected), m_nameBuffer, sizeof(m_nameBuffer)))
+                transform->Name = m_nameBuffer;
+            TrackFieldEdit();
+            m_nameActive = ImGui::IsItemActive();
+        }
+        else
+        {
+            ImGui::TextUnformatted(EntityDisplayLabel(registry, selected));
+            m_nameActive = false;
         }
         ImGui::TextDisabled("Entity ID: %u", entt::to_integral(selected));
+
+        EditorWidgets::SearchField("PropertySearch", m_search, sizeof(m_search), "Search properties...");
         ImGui::Separator();
 
-        if (ecs->HasComponent<Transform>(selected) && ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen))
+        const ImGuiStyle& style = ImGui::GetStyle();
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, style.ItemSpacing.y + 3.0f));
+        ImGui::BeginChild("##PropertiesBody", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
+
+        const auto showSection = [&](const char* title) { return EditorWidgets::ContainsText(title, m_search); };
+        bool anyShown = false;
+
+        if (ecs->HasComponent<Transform>(selected) && showSection("Transform"))
         {
-            auto& transform = registry.get<Transform>(selected);
-
-            if (EditorWidgets::DragFloat3Colored("Position", transform.GetPosition())) transform.MarkDirty();
-
-            glm::vec3 eulerRotation = glm::degrees(glm::eulerAngles(transform.GetRotation()));
-            if (EditorWidgets::DragFloat3Colored("Rotation", eulerRotation))
+            anyShown = true;
+            if (EditorWidgets::SectionHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen))
             {
-                transform.SetRotation(glm::quat(glm::radians(eulerRotation)));
-                transform.MarkDirty();
-            }
+                auto& transform = registry.get<Transform>(selected);
 
-            if (EditorWidgets::DragFloat3Colored("Scale", transform.GetScale())) transform.MarkDirty();
-        }
+                if (EditorWidgets::DragFloat3Colored("Position", transform.GetPosition())) transform.MarkDirty();
 
-        if (ecs->HasComponent<MeshComponent>(selected) && ImGui::CollapsingHeader("Materials", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            if (auto& mesh = registry.get<MeshComponent>(selected).mesh)
-            {
-                auto& material = mesh->GetMaterial();
+                glm::vec3 eulerRotation = glm::degrees(glm::eulerAngles(transform.GetRotation()));
+                if (EditorWidgets::DragFloat3Colored("Rotation", eulerRotation))
+                {
+                    transform.SetRotation(glm::quat(glm::radians(eulerRotation)));
+                    transform.MarkDirty();
+                }
 
-                EditorWidgets::TextureImage(material.m_albedo);
-                EditorWidgets::TextureImage(material.m_normal);
-                EditorWidgets::TextureImage(material.m_emissive);
-                EditorWidgets::TextureImage(material.m_roughnessMetallic);
-                EditorWidgets::TextureImage(material.m_occlusion);
-
-                ImGui::Separator();
+                if (EditorWidgets::DragFloat3Colored("Scale", transform.GetScale())) transform.MarkDirty();
             }
         }
 
-        if (ecs->HasComponent<RigidBody>(selected) && ImGui::CollapsingHeader("Physics Body", ImGuiTreeNodeFlags_DefaultOpen))
-            DrawPhysicsBody(*ecs, selected);
-
-        if (ecs->HasComponent<RigidBody>(selected) && registry.get<Transform>(selected).HasChild())
+        if (ecs->HasComponent<MeshComponent>(selected) && showSection("Materials"))
         {
-            if (ImGui::Button("Enable Convex Hull Collision on All Children")) AddConvexHullCollisionToChildren(*ecs, selected);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Adds a Physics Body + Convex Hull collider to every descendant with a mesh\n"
-                                  "(skips any that already have one). Great for a whole imported model.");
-        }
-
-        if (ecs->HasComponent<PointLight>(selected) && ImGui::CollapsingHeader("Point Light", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            auto& pointLight = registry.get<PointLight>(selected);
-
-            ImGui::ColorEdit3("Color", &pointLight.colorIntensity[0]);
-            TrackFieldEdit();
-            ImGui::DragFloat("Intensity", &pointLight.colorIntensity.w, 0.0f, 1000.0f);
-            TrackFieldEdit();
-        }
-
-        if (ecs->HasComponent<DirectionalLight>(selected) &&
-            ImGui::CollapsingHeader("Directional Light", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            auto& dirLight = registry.get<DirectionalLight>(selected);
-
-            glm::vec3 dir = glm::normalize(glm::vec3(dirLight.direction[0], dirLight.direction[1], dirLight.direction[2]));
-
-            float pitch = glm::degrees(asinf(glm::clamp(dir.y, -1.0f, 1.0f)));
-            float yaw = glm::degrees(atan2f(dir.x, dir.z));
-            float euler[2] = {pitch, yaw};
-
-            if (ImGui::DragFloat2("Rotation (P/Y)", euler, 0.5f, -180.0f, 180.0f, "%.1f deg"))
+            anyShown = true;
+            if (EditorWidgets::SectionHeader("Materials", ImGuiTreeNodeFlags_DefaultOpen))
             {
-                float p = glm::radians(euler[0]);
-                float y = glm::radians(euler[1]);
+                if (auto& mesh = registry.get<MeshComponent>(selected).mesh)
+                {
+                    auto& material = mesh->GetMaterial();
 
-                dirLight.direction[0] = cosf(p) * sinf(y);
-                dirLight.direction[1] = sinf(p);
-                dirLight.direction[2] = cosf(p) * cosf(y);
+                    EditorWidgets::TextureImage(material.m_albedo);
+                    EditorWidgets::TextureImage(material.m_normal);
+                    EditorWidgets::TextureImage(material.m_emissive);
+                    EditorWidgets::TextureImage(material.m_roughnessMetallic);
+                    EditorWidgets::TextureImage(material.m_occlusion);
+
+                    ImGui::Separator();
+                }
             }
-            TrackFieldEdit();
-
-            ImGui::ColorEdit3("Color", &dirLight.colorIntensity[0]);
-            TrackFieldEdit();
-            ImGui::SliderFloat("Intensity", &dirLight.colorIntensity.w, 0.0f, 50.0f);
-            TrackFieldEdit();
         }
+
+        if (ecs->HasComponent<RigidBody>(selected) && showSection("Physics Body"))
+        {
+            anyShown = true;
+            if (EditorWidgets::SectionHeader("Physics Body", ImGuiTreeNodeFlags_DefaultOpen)) DrawPhysicsBody(*ecs, selected);
+
+            if (registry.get<Transform>(selected).HasChild())
+            {
+                if (ImGui::Button("Enable Convex Hull Collision on All Children")) AddConvexHullCollisionToChildren(*ecs, selected);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Adds a Physics Body + Convex Hull collider to every descendant with a mesh\n"
+                                      "(skips any that already have one). Great for a whole imported model.");
+            }
+        }
+
+        if (ecs->HasComponent<PointLight>(selected) && showSection("Point Light"))
+        {
+            anyShown = true;
+            if (EditorWidgets::SectionHeader("Point Light", ImGuiTreeNodeFlags_DefaultOpen))
+            {
+                auto& pointLight = registry.get<PointLight>(selected);
+
+                ImGui::ColorEdit3("Color", &pointLight.colorIntensity[0]);
+                TrackFieldEdit();
+                ImGui::DragFloat("Intensity", &pointLight.colorIntensity.w, 0.0f, 1000.0f);
+                TrackFieldEdit();
+            }
+        }
+
+        if (ecs->HasComponent<DirectionalLight>(selected) && showSection("Directional Light"))
+        {
+            anyShown = true;
+            if (EditorWidgets::SectionHeader("Directional Light", ImGuiTreeNodeFlags_DefaultOpen))
+            {
+                auto& dirLight = registry.get<DirectionalLight>(selected);
+
+                glm::vec3 dir = glm::normalize(glm::vec3(dirLight.direction[0], dirLight.direction[1], dirLight.direction[2]));
+
+                float pitch = glm::degrees(asinf(glm::clamp(dir.y, -1.0f, 1.0f)));
+                float yaw = glm::degrees(atan2f(dir.x, dir.z));
+                float euler[2] = {pitch, yaw};
+
+                if (ImGui::DragFloat2("Rotation (P/Y)", euler, 0.5f, -180.0f, 180.0f, "%.1f deg"))
+                {
+                    float p = glm::radians(euler[0]);
+                    float y = glm::radians(euler[1]);
+
+                    dirLight.direction[0] = cosf(p) * sinf(y);
+                    dirLight.direction[1] = sinf(p);
+                    dirLight.direction[2] = cosf(p) * cosf(y);
+                }
+                TrackFieldEdit();
+
+                ImGui::ColorEdit3("Color", &dirLight.colorIntensity[0]);
+                TrackFieldEdit();
+                ImGui::SliderFloat("Intensity", &dirLight.colorIntensity.w, 0.0f, 50.0f);
+                TrackFieldEdit();
+            }
+        }
+
+        if (m_search[0] != '\0' && !anyShown) ImGui::TextDisabled("No component matches \"%s\"", m_search);
 
         ImGui::Separator();
         DrawAddComponentMenu(*ecs, selected);
+
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
     }
 } // namespace Wild
