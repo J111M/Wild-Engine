@@ -80,9 +80,6 @@ namespace Wild
     class ProceduralTerrainPass : public RenderFeature
     {
       public:
-        ProceduralTerrainPass();
-        ~ProceduralTerrainPass() {};
-
         virtual void Update(const float dt) override;
         virtual void Add(Renderer& renderer, RenderGraph& rg) override;
 
@@ -91,25 +88,30 @@ namespace Wild
 
         void RegenerateChunks() { m_shouldGenerateChunks = true; }
 
+        // Takes effect in the next Update
+        void SetEnabled(bool enabled) { m_pcgPassEnabled = enabled; }
+        bool IsEnabled() const { return m_pcgPassEnabled; }
+
         void GenerateTerrainPlane(uint32_t resolution = 128);
 
       private:
+        void CreateResources();
+        void ReleaseResources();
+
         std::vector<uint32_t> m_freedIndices;
 
         bool m_shouldGenerateChunks = true;
         bool m_keepGeneratingTerrain = false;
 
+        // Off by default, the resources only exist while the pass is enabled
         bool m_pcgPassEnabled = false;
-
-        // TODO remove temp value
-        int tempChunkID = 0;
+        bool m_hasResources = false;
 
         GenerateTerrainRootConstants m_grc{};
 
         // TODO use better data structure for this
         std::vector<Entity> m_terrainChunks;
 
-        Entity m_chunkEntity;
         DrawTerrainRootConstants m_drc{};
 
         std::unique_ptr<Texture> m_albedoTerrainTexture;

@@ -55,6 +55,9 @@ namespace Wild
 
         template <typename PassType, typename PassData> PassData *GetPassData() const;
 
+        // Runs PassType after PassData without reading it, ignored when PassData isn't in the graph this frame
+        template <typename PassType, typename PassData> void AddDependency() const;
+
         void Compile();
         void Execute();
 
@@ -106,7 +109,7 @@ namespace Wild
         return &pass->m_passData;
     }
 
-    template <typename PassType, typename PassData> inline PassData *RenderGraph::GetPassData() const
+    template <typename PassType, typename PassData> inline void RenderGraph::AddDependency() const
     {
         // Get dependency container from PassType
         auto& dependency = PassFromType<PassType>()->m_dependencies;
@@ -117,6 +120,11 @@ namespace Wild
             // If not it adds the pass as a dependency to be sorted later.
             dependency.push_back(typeid(PassData));
         }
+    }
+
+    template <typename PassType, typename PassData> inline PassData *RenderGraph::GetPassData() const
+    {
+        AddDependency<PassType, PassData>();
 
         // Grab other pass and return it's parameter
         RenderPass<PassData> *pass = PassFromType<PassData>();

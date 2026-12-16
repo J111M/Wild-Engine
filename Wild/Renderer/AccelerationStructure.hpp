@@ -20,6 +20,7 @@ namespace Wild
         uint32_t instanceID{};
         uint32_t hitGroupIndex{};
         uint8_t mask{};
+        bool active = true; // False once removed, the slot is then reused by the next added instance
     };
 
     struct MeshInstanceInfo
@@ -82,11 +83,16 @@ namespace Wild
 
         static constexpr uint32_t m_initialCapacity = 1024;
 
+        void UploadMeshInfo();
+
         bool m_markDirty = false;
-        bool m_tlasIsBuild = false;
+
+        // An update may only move instances, adding or removing one needs a full build
+        bool m_instancesChanged = true;
 
         std::vector<BLASEntry> m_blasEntries{};
         std::vector<TLASInstance> m_dynamicTlasInstances{};
+        std::vector<uint32_t> m_freeInstances{};
 
         // TLAS buffer
         // Instance descriptions the TLAS build reads, written by the CPU every frame the TLAS is dirty. Upload heap, so
@@ -99,6 +105,7 @@ namespace Wild
 
         std::vector<MeshInstanceInfo> m_tlasMeshData;
         std::shared_ptr<GPUBuffer> m_meshIdBuffer;
+        size_t m_uploadedMeshInfos = 0;
 
         bool m_raytracingSupported = false;
     };

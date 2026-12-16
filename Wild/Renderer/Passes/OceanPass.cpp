@@ -8,7 +8,7 @@
 
 namespace Wild
 {
-    OceanPass::OceanPass()
+    void OceanPass::CreateResources()
     {
         // Generate the Gaussian noise
         std::mt19937 rng(0);
@@ -43,11 +43,34 @@ namespace Wild
 
         GenerateOceanPlane(64);
 
-        // m_oceanChunkSystem = std::make_unique<OceanChunkSystem>(63.80f, 17, -9);
+        m_oceanChunkSystem = std::make_unique<OceanChunkSystem>(63.80f, 17, -9);
+
+        // The spectrum textures were dropped by the render graph while the pass was off
+        m_recomputeInitialSpectrum = true;
+        m_hasResources = true;
+    }
+
+    void OceanPass::ReleaseResources()
+    {
+        m_oceanChunkSystem.reset();
+        m_gaussianDistribution.reset();
+
+        for (auto& buffer : m_oceanRenderDataBuffer)
+            buffer.reset();
+
+        for (uint32_t i = 0; i < MAX_OCEAN_LOD; i++)
+        {
+            m_oceanVertices[i].reset();
+            m_oceanIndices[i].reset();
+        }
+
+        m_hasResources = false;
     }
 
     void OceanPass::Add(Renderer& renderer, RenderGraph& rg)
     {
+        if (!m_oceanPassEnabled) return;
+
         CalculateIntitialSpectrum(renderer, rg);
         ConjugateSpectrumPass(renderer, rg);
         UpdateSpectrum(renderer, rg);
@@ -61,14 +84,9 @@ namespace Wild
     void OceanPass::Update(const float dt)
     {
         engine.GetImGui()->SetRenderSettings("Ocean", 6, [this]() {
-            if (SettingsUI::Button("Enable Ocean System"))
-            {
-                if (m_oceanChunkSystem)
-                    m_oceanChunkSystem.reset();
-                else
-                    m_oceanChunkSystem = std::make_unique<OceanChunkSystem>(63.80f, 17, -9);
-            }
+            SettingsUI::Checkbox("Enable Ocean", &m_oceanPassEnabled);
 
+            SettingsUI::BeginDisabled(!m_oceanPassEnabled);
             SettingsUI::Checkbox("Enable Frustum Culling", &m_frustumCullingEnabled);
 
             if (SettingsUI::BeginGroup("Spectrum Settings", false))
@@ -141,7 +159,15 @@ namespace Wild
                     m_recomputeInitialSpectrum = true;
                 }
             }
+            SettingsUI::EndDisabled();
         });
+
+        // Deleting the chunk system in the Outliner turns the pass off
+        if (m_hasResources && !m_oceanChunkSystem->IsValid()) m_oceanPassEnabled = false;
+
+        if (m_oceanPassEnabled && !m_hasResources) CreateResources();
+        if (!m_oceanPassEnabled && m_hasResources) ReleaseResources();
+        if (!m_oceanPassEnabled) return;
 
         if (m_alwaysRecomputeSpectrum) m_recomputeInitialSpectrum = true;
 
@@ -676,44 +702,38 @@ namespace Wild
                 auto& pipeline =
                     renderer.GetOrCreatePipeline("Ocean render pass", PipelineStateType::Graphics, settings, uniforms);
 
-                if (m_oceanChunkSystem)
+                // Rendering
+                auto ecs = engine.GetECS();
+
+                const SceneCameraData& sceneData = GetSceneData();
+                m_oceanChunkSystem->Update(glm::vec3(sceneData.position), sceneData.frustum, m_frustumCullingEnabled);
+
+                list.SetPipelineState(pipeline);
+                list.BeginRender(
+                    {passData.finalTexture}, {ClearOperation::Store}, passData.depthTexture, DSClearOperation::Store);
+
+                m_oceanRC.displacementMapView = fftOceanData->displacementTexture->GetSrv()->BindlessView();
+                m_oceanRC.slopeMapView = fftOceanData->slopeTexture->GetSrv()->BindlessView();
+                if (renderer.irradianceMap) { m_oceanRC.irradianceView = renderer.irradianceMap->GetSrv()->BindlessView(); }
+                if (renderer.specularMap) { m_oceanRC.specularView = renderer.specularMap->GetSrv()->BindlessView(); }
+
+                for (const auto& chunk : m_oceanChunkSystem->GetOceanChunks())
                 {
-                    // Rendering
-                    auto ecs = engine.GetECS();
+                    if (!chunk.isVisible) continue;
 
-                    const SceneCameraData& sceneData = GetSceneData();
-                    m_oceanChunkSystem->Update(glm::vec3(sceneData.position), sceneData.frustum, m_frustumCullingEnabled);
+                    m_oceanRC.modelMatrix = ecs->GetComponent<Transform>(chunk.entity).GetWorldMatrix();
 
-                    list.SetPipelineState(pipeline);
-                    list.BeginRender(
-                        {passData.finalTexture}, {ClearOperation::Store}, passData.depthTexture, DSClearOperation::Store);
+                    list.SetRootConstant<OceanRenderRootConstants>(0, m_oceanRC);
+                    list.SetConstantBufferView(1, GetSceneDataAddress());
+                    list.SetConstantBufferView(2, m_oceanRenderDataBuffer.Get().get());
+                    list.SetBindlessHeap(3);
 
-                    m_oceanRC.displacementMapView = fftOceanData->displacementTexture->GetSrv()->BindlessView();
-                    m_oceanRC.slopeMapView = fftOceanData->slopeTexture->GetSrv()->BindlessView();
-                    if (renderer.irradianceMap) { m_oceanRC.irradianceView = renderer.irradianceMap->GetSrv()->BindlessView(); }
-                    if (renderer.specularMap) { m_oceanRC.specularView = renderer.specularMap->GetSrv()->BindlessView(); }
-
-                    if (m_oceanChunkSystem)
-                    {
-                        for (const auto& chunk : m_oceanChunkSystem->GetOceanChunks())
-                        {
-                            if (!chunk.isVisible) continue;
-
-                            m_oceanRC.modelMatrix = ecs->GetComponent<Transform>(chunk.entity).GetWorldMatrix();
-
-                            list.SetRootConstant<OceanRenderRootConstants>(0, m_oceanRC);
-                            list.SetConstantBufferView(1, GetSceneDataAddress());
-                            list.SetConstantBufferView(2, m_oceanRenderDataBuffer.Get().get());
-                            list.SetBindlessHeap(3);
-
-                            list.GetList()->IASetVertexBuffers(0, 1, &m_oceanVertices[chunk.lod]->GetVBView()->View());
-                            list.GetList()->IASetIndexBuffer(&m_oceanIndices[chunk.lod]->GetIBView()->View());
-                            list.GetList()->DrawIndexedInstanced(m_drawCount[chunk.lod], 1, 0, 0, 0);
-                        }
-                    }
-
-                    list.EndRender();
+                    list.GetList()->IASetVertexBuffers(0, 1, &m_oceanVertices[chunk.lod]->GetVBView()->View());
+                    list.GetList()->IASetIndexBuffer(&m_oceanIndices[chunk.lod]->GetIBView()->View());
+                    list.GetList()->DrawIndexedInstanced(m_drawCount[chunk.lod], 1, 0, 0, 0);
                 }
+
+                list.EndRender();
             });
     }
 

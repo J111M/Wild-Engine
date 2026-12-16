@@ -8,6 +8,7 @@
 #include "Renderer/Passes/DDGIPass.hpp"
 #include "Renderer/Passes/DebugLinePass.hpp"
 #include "Renderer/Passes/DeferredPass.hpp"
+#include "Renderer/Passes/GBufferPass.hpp"
 #include "Renderer/Passes/GrassPass.hpp"
 #include "Renderer/Passes/OceanPass.hpp"
 #include "Renderer/Passes/PbrPass.hpp"
@@ -40,6 +41,7 @@ namespace Wild
 
         m_renderFeatures.emplace_back(std::make_unique<DDGIPass>());
         m_renderFeatures.emplace_back(std::make_unique<CascadedShadowPass>());
+        m_renderFeatures.emplace_back(std::make_unique<GBufferPass>());
         m_renderFeatures.emplace_back(std::make_unique<ProceduralTerrainPass>());
         m_renderFeatures.emplace_back(std::make_unique<GrassPass>());
         m_renderFeatures.emplace_back(std::make_unique<DeferredPass>());

@@ -170,13 +170,13 @@ namespace Wild
     class OceanPass : public RenderFeature
     {
       public:
-        OceanPass();
-        ~OceanPass() {};
-
         virtual void Add(Renderer& renderer, RenderGraph& rg) override;
         virtual void Update(const float dt) override;
 
       private:
+        void CreateResources();
+        void ReleaseResources();
+
         void CalculateIntitialSpectrum(Renderer& renderer, RenderGraph& rg);
         void ConjugateSpectrumPass(Renderer& renderer, RenderGraph& rg);
         void UpdateSpectrum(Renderer& renderer, RenderGraph& rg);
@@ -187,6 +187,10 @@ namespace Wild
         void AddDrawOceanPass(Renderer& renderer, RenderGraph& rg);
 
         void GenerateOceanPlane(uint32_t resolution = 128);
+
+        // Off by default, the resources only exist while the pass is enabled
+        bool m_oceanPassEnabled = false;
+        bool m_hasResources = false;
 
         std::unique_ptr<OceanChunkSystem> m_oceanChunkSystem;
         bool m_frustumCullingEnabled = true;

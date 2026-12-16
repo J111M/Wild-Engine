@@ -14,6 +14,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <limits>
@@ -29,6 +30,11 @@ namespace Wild
         constexpr float kToolSpacing = 2.0f;
         constexpr float kToolMargin = 8.0f;
         constexpr float kSnapComboWidth = 66.0f;
+
+        // 1x fits the texture in the viewport, the limits mirror each other so 1x sits in the middle of the slider
+        constexpr float kMinPreviewZoom = 0.1f;
+        constexpr float kMaxPreviewZoom = 10.0f;
+        constexpr float kZoomSliderWidth = 160.0f;
 
         float ToolSize() { return ImGui::GetFrameHeight() + 4.0f; }
 
@@ -191,6 +197,9 @@ namespace Wild
             return;
         }
 
+        m_previewZoom = 1.0f;
+        m_previewCenter = ImVec2(0.5f, 0.5f);
+
         ImGui::Image(m_texture, available);
         m_state.viewportHovered = ImGui::IsItemHovered();
 
@@ -239,27 +248,84 @@ namespace Wild
             const float scale = std::min(areaSize.x / sourceSize.x, areaSize.y / sourceSize.y);
             imageSize = ImVec2(sourceSize.x * scale, sourceSize.y * scale);
         }
-        if (imageSize.x >= 1.0f && imageSize.y >= 1.0f)
-        {
-            ImGui::SetCursorScreenPos(
-                ImVec2(areaMin.x + (areaSize.x - imageSize.x) * 0.5f, areaMin.y + (areaSize.y - imageSize.y) * 0.5f));
-            ImGui::Image(m_state.preview.texture, imageSize);
-        }
+        if (imageSize.x >= 1.0f && imageSize.y >= 1.0f) DrawPreviewImage(areaMin, areaMax, imageSize);
 
         const char* backLabel = icons ? WD_ICON_BACK "  Back to scene" : "Back to scene";
         const float backWidth = ImGui::CalcTextSize(backLabel).x + style.FramePadding.x * 2.0f;
+        const float zoomTextWidth = ImGui::CalcTextSize("10.00x").x + style.ItemSpacing.x;
+        const float controlsWidth = kZoomSliderWidth + zoomTextWidth + backWidth;
         const float buttonHeight = ImGui::GetFrameHeight();
         const float buttonY = pos.y + (barHeight - buttonHeight) * 0.5f;
 
         const float textY = pos.y + (barHeight - ImGui::GetFontSize()) * 0.5f;
-        drawList->PushClipRect(ImVec2(pos.x, pos.y), ImVec2(barMax.x - backWidth - 16.0f, barMax.y), true);
+        drawList->PushClipRect(ImVec2(pos.x, pos.y), ImVec2(barMax.x - controlsWidth - 16.0f, barMax.y), true);
         drawList->AddText(ImVec2(pos.x + 10.0f, textY), ImGui::GetColorU32(ImGuiCol_Text), m_state.preview.label.c_str());
         drawList->PopClipRect();
+
+        ImGui::SetCursorScreenPos(ImVec2(barMax.x - controlsWidth - 6.0f, buttonY));
+        ImGui::SetNextItemWidth(kZoomSliderWidth);
+        ImGui::SliderFloat("##PreviewZoom",
+                           &m_previewZoom,
+                           kMinPreviewZoom,
+                           kMaxPreviewZoom,
+                           "",
+                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("Zoom\nScroll over the texture to zoom, drag to move it, double-click for 1x");
+
+        char zoomText[16];
+        snprintf(zoomText, sizeof(zoomText), "%.2fx", m_previewZoom);
+        drawList->AddText(ImVec2(barMax.x - controlsWidth + kZoomSliderWidth, textY), ImGui::GetColorU32(ImGuiCol_Text), zoomText);
 
         ImGui::SetCursorScreenPos(ImVec2(barMax.x - backWidth - 6.0f, buttonY));
         if (ImGui::Button(backLabel, ImVec2(backWidth, buttonHeight))) m_state.closePreview = true;
 
         DrawFpsOverlay(pos, size.x, barHeight);
+    }
+
+    void ViewportPanel::DrawPreviewImage(const ImVec2& areaMin, const ImVec2& areaMax, const ImVec2& fitSize)
+    {
+        const ImGuiIO& io = ImGui::GetIO();
+        const ImVec2 areaSize(areaMax.x - areaMin.x, areaMax.y - areaMin.y);
+        const ImVec2 areaCenter(areaMin.x + areaSize.x * 0.5f, areaMin.y + areaSize.y * 0.5f);
+
+        ImGui::SetCursorScreenPos(areaMin);
+        ImGui::InvisibleButton("##PreviewArea", areaSize);
+
+        if (ImGui::IsItemHovered())
+        {
+            if (io.MouseWheel != 0.0f)
+            {
+                // Keeps the texel under the mouse in place
+                const float zoom = std::clamp(m_previewZoom * std::pow(1.2f, io.MouseWheel), kMinPreviewZoom, kMaxPreviewZoom);
+                const float shift = 1.0f / m_previewZoom - 1.0f / zoom;
+                m_previewCenter.x += (io.MousePos.x - areaCenter.x) / fitSize.x * shift;
+                m_previewCenter.y += (io.MousePos.y - areaCenter.y) / fitSize.y * shift;
+                m_previewZoom = zoom;
+            }
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) m_previewZoom = 1.0f;
+        }
+
+        const ImVec2 size(fitSize.x * m_previewZoom, fitSize.y * m_previewZoom);
+        if (ImGui::IsItemActive())
+        {
+            m_previewCenter.x -= io.MouseDelta.x / size.x;
+            m_previewCenter.y -= io.MouseDelta.y / size.y;
+        }
+
+        // Centred while it fits, otherwise its edges can't be dragged into the area
+        const auto limit = [](float center, float area, float image) {
+            if (image <= area) return 0.5f;
+            const float half = area / image * 0.5f;
+            return std::clamp(center, half, 1.0f - half);
+        };
+        m_previewCenter = ImVec2(limit(m_previewCenter.x, areaSize.x, size.x), limit(m_previewCenter.y, areaSize.y, size.y));
+
+        const ImVec2 imageMin(areaCenter.x - m_previewCenter.x * size.x, areaCenter.y - m_previewCenter.y * size.y);
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        drawList->PushClipRect(areaMin, areaMax, true);
+        drawList->AddImage(m_state.preview.texture, imageMin, ImVec2(imageMin.x + size.x, imageMin.y + size.y));
+        drawList->PopClipRect();
     }
 
     void ViewportPanel::SpawnDroppedModel(const char* assetPath)
@@ -424,7 +490,7 @@ namespace Wild
         const ImVec2 max(pos.x + width - kToolMargin, min.y + textSize.y + 4.0f);
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
-        drawList->AddRectFilled(min, max, IM_COL32(16, 16, 18, 150), 3.0f);
+        drawList->AddRectFilled(min, max, IM_COL32(16, 16, 18, 210), 3.0f);
         drawList->AddText(ImVec2(min.x + 5.0f, min.y + 2.0f), color, text);
     }
 } // namespace Wild

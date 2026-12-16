@@ -5,7 +5,6 @@
 
 #include "Systems/Physics/PhysicsTypes.hpp"
 
-#include <algorithm>
 #include <unordered_set>
 
 namespace Wild
@@ -25,18 +24,11 @@ namespace Wild
 
         void RemoveAccelerationInstances(entt::registry& registry, const std::vector<Entity>& toDestroy)
         {
-            std::vector<uint32_t> tlasIndices;
+            auto as = engine.GetAccelerationStructureManager();
             for (auto e : toDestroy)
             {
-                if (auto tlasIndex = registry.get<Transform>(e).GetTlasIndex()) tlasIndices.push_back(*tlasIndex);
+                if (auto tlasIndex = registry.get<Transform>(e).GetTlasIndex()) as->RemoveInstance(*tlasIndex);
             }
-
-            if (tlasIndices.empty()) return;
-
-            std::sort(tlasIndices.begin(), tlasIndices.end(), std::greater<uint32_t>());
-            auto as = engine.GetAccelerationStructureManager();
-            for (auto index : tlasIndices)
-                as->RemoveInstance(index);
         }
 
         void RemovePhysicsBodies(entt::registry& registry, const std::vector<Entity>& toDestroy)
@@ -76,6 +68,10 @@ namespace Wild
         std::vector<Entity> toDestroy;
         std::unordered_set<Entity> visited;
         CollectDescendants(registry, entity, toDestroy, visited);
+
+        // Detach first, the parent would keep the destroyed entity as a child
+        auto& transform = registry.get<Transform>(entity);
+        if (registry.valid(transform.GetParent())) transform.SetParent(entt::null);
 
         RemoveAccelerationInstances(registry, toDestroy);
         RemovePhysicsBodies(registry, toDestroy);

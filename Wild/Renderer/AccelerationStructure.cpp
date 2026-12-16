@@ -24,8 +24,19 @@ namespace Wild
     {
         if (m_raytracingSupported)
         {
-            m_dynamicTlasInstances.push_back({blasIndex, transform, instanceID, hitGroupIndex, mask});
             m_markDirty = true;
+            m_instancesChanged = true;
+
+            const TLASInstance instance{blasIndex, transform, instanceID, hitGroupIndex, mask};
+            if (!m_freeInstances.empty())
+            {
+                const uint32_t index = m_freeInstances.back();
+                m_freeInstances.pop_back();
+                m_dynamicTlasInstances[index] = instance;
+                return index;
+            }
+
+            m_dynamicTlasInstances.push_back(instance);
             return static_cast<uint32_t>(m_dynamicTlasInstances.size() - 1);
         }
 
@@ -106,9 +117,33 @@ namespace Wild
     {
         if (m_raytracingSupported)
         {
-            m_dynamicTlasInstances.erase(m_dynamicTlasInstances.begin() + instanceIndex);
+            // Transforms keep their index, so the other instances can't move
+            m_dynamicTlasInstances[instanceIndex].active = false;
+            m_freeInstances.push_back(instanceIndex);
             m_markDirty = true;
+            m_instancesChanged = true;
         }
+    }
+
+    void AccelerationStructureManager::UploadMeshInfo()
+    {
+        if (m_meshIdBuffer && m_uploadedMeshInfos == m_tlasMeshData.size()) return;
+
+        const uint64_t size = static_cast<uint64_t>(sizeof(MeshInstanceInfo)) * m_tlasMeshData.size();
+
+        if (!m_meshIdBuffer || m_meshIdBuffer->GetSize() < size)
+        {
+            BufferDesc desc{};
+            desc.size = std::max(static_cast<uint64_t>(sizeof(MeshInstanceInfo)) * m_initialCapacity, size + size / 2);
+            desc.stride = sizeof(MeshInstanceInfo);
+            desc.usage = BufferUsage::ShaderWrite;
+            desc.access = MemoryAccess::GpuOnly;
+            desc.name = "Mesh instance info";
+            m_meshIdBuffer = std::make_shared<GPUBuffer>(desc);
+        }
+
+        if (size > 0) m_meshIdBuffer->UploadToGPU(m_tlasMeshData.data(), size);
+        m_uploadedMeshInfos = m_tlasMeshData.size();
     }
 
     void AccelerationStructureManager::UpdateTLAS()
@@ -116,20 +151,17 @@ namespace Wild
         if (m_raytracingSupported)
         {
             if (!m_markDirty && m_tlasResult) { return; }
-            if (m_dynamicTlasInstances.empty())
-            {
-                WD_WARN("TLAS instances are empty can't update.");
-                return;
-            }
+            UploadMeshInfo();
 
             // Instance description
-            std::vector<D3D12_RAYTRACING_INSTANCE_DESC> instanceDescs(m_dynamicTlasInstances.size());
+            std::vector<D3D12_RAYTRACING_INSTANCE_DESC> instanceDescs;
+            instanceDescs.reserve(m_dynamicTlasInstances.size());
 
-            for (size_t i = 0; i < m_dynamicTlasInstances.size(); i++)
+            for (const auto& inst : m_dynamicTlasInstances)
             {
-                const auto& inst = m_dynamicTlasInstances[i];
-                auto& desc = instanceDescs[i];
-                memset(&desc, 0, sizeof(desc));
+                if (!inst.active) continue;
+
+                D3D12_RAYTRACING_INSTANCE_DESC& desc = instanceDescs.emplace_back();
 
                 // Dx12 expects 3x4 row major so convert it over
                 glm::mat4 t = glm::transpose(inst.transform);
@@ -146,25 +178,28 @@ namespace Wild
             const uint64_t instanceDataSize =
                 static_cast<uint64_t>(sizeof(D3D12_RAYTRACING_INSTANCE_DESC)) * instanceDescs.size();
 
-            auto& instanceDescsBuffer = m_instanceDescsBuffers.Get();
-            EnsureUploadBuffer(instanceDescsBuffer, instanceDataSize, "TLAS instance descs");
-            instanceDescsBuffer->Allocate(instanceDescs.data(), instanceDataSize);
+            // An empty scene still gets a TLAS, otherwise rays keep hitting the meshes that were just deleted
+            D3D12_GPU_VIRTUAL_ADDRESS instanceDescsAddress = 0;
+            if (!instanceDescs.empty())
+            {
+                auto& instanceDescsBuffer = m_instanceDescsBuffers.Get();
+                EnsureUploadBuffer(instanceDescsBuffer, instanceDataSize, "TLAS instance descs");
+                instanceDescsBuffer->Allocate(instanceDescs.data(), instanceDataSize);
+                instanceDescsAddress = instanceDescsBuffer->GetBuffer()->GetGPUVirtualAddress();
+            }
 
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
             inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
             inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-            inputs.NumDescs = static_cast<uint32_t>(m_dynamicTlasInstances.size());
-            inputs.InstanceDescs = instanceDescsBuffer->GetBuffer()->GetGPUVirtualAddress();
+            inputs.NumDescs = static_cast<uint32_t>(instanceDescs.size());
+            inputs.InstanceDescs = instanceDescsAddress;
             inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE |
                 D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
 
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO prebuild = {};
             engine.GetGfxContext()->GetDevice7()->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &prebuild);
 
-            // Check if tlas has new entries and needs to be rebuild
-            bool needsFullRebuild = !m_tlasResult || m_tlasResultSize < prebuild.ResultDataMaxSizeInBytes;
-
-            if (needsFullRebuild)
+            if (!m_tlasResult || m_tlasResultSize < prebuild.ResultDataMaxSizeInBytes)
             {
                 m_tlasScratch.reset();
                 m_tlasResult.reset();
@@ -189,22 +224,13 @@ namespace Wild
                 updateScratchDesc.usage = BufferUsage::ShaderWrite;
                 updateScratchDesc.access = MemoryAccess::GpuOnly;
                 m_tlasUpdateScratch = std::make_unique<GPUBuffer>(updateScratchDesc);
-
-                // Update mesh instance buffer
-                BufferDesc desc{};
-                desc.size = static_cast<uint64_t>(sizeof(MeshInstanceInfo)) * m_initialCapacity;
-                desc.stride = sizeof(MeshInstanceInfo);
-                desc.usage = BufferUsage::ShaderWrite;
-                desc.access = MemoryAccess::GpuOnly;
-                m_meshIdBuffer = std::make_unique<GPUBuffer>(desc);
-                m_meshIdBuffer->UploadToGPU(m_tlasMeshData.data(), m_tlasMeshData.size() * sizeof(MeshInstanceInfo));
             }
 
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC buildDesc = {};
             buildDesc.Inputs = inputs;
             buildDesc.DestAccelerationStructureData = m_tlasResult->GetBuffer()->GetGPUVirtualAddress();
 
-            if (!needsFullRebuild && m_tlasIsBuild)
+            if (!m_instancesChanged)
             {
                 buildDesc.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
                 buildDesc.SourceAccelerationStructureData = m_tlasResult->GetBuffer()->GetGPUVirtualAddress();
@@ -225,7 +251,7 @@ namespace Wild
             cmd->GetList()->ResourceBarrier(1, &barrier);
 
             m_markDirty = false;
-            m_tlasIsBuild = true;
+            m_instancesChanged = false;
         }
     }
 } // namespace Wild

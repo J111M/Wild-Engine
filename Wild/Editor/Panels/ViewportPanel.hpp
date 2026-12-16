@@ -24,6 +24,7 @@ namespace Wild
 
       private:
         void DrawPreview(const ImVec2& pos, const ImVec2& size);
+        void DrawPreviewImage(const ImVec2& areaMin, const ImVec2& areaMax, const ImVec2& fitSize);
         void DrawGizmoToolbar();
         void DrawFpsOverlay(const ImVec2& pos, float width, float topOffset);
 
@@ -36,5 +37,9 @@ namespace Wild
         ImTextureID m_texture{};
         bool m_pointerOverTools = false;
         float m_toolsBottom = 0.0f; // Below the top of the image, where the fps text starts
+
+        // Kept when another texture is picked so the same spot can be compared, reset when the scene is back
+        float m_previewZoom = 1.0f;
+        ImVec2 m_previewCenter{0.5f, 0.5f}; // Image position shown in the middle of the viewport, 0 to 1
     };
 } // namespace Wild

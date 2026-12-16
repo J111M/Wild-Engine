@@ -1,6 +1,8 @@
 #include "Renderer/Passes/DeferredPass.hpp"
 #include "Editor/SettingsUI.hpp"
+#include "Renderer/Passes/GBufferPass.hpp"
 #include "Renderer/Passes/GrassPass.hpp"
+#include "Renderer/Passes/ProceduralTerrainPass.hpp"
 
 #include "Renderer/Resources/LightTypes.hpp"
 #include "Renderer/Resources/Model.hpp"
@@ -289,12 +291,14 @@ namespace Wild
         }
 
         auto* passData = rg.AllocatePassData<DeferredPassData>();
-        auto* grassData = rg.GetPassData<DeferredPassData, RenderGrassData>();
+        auto* gBufferData = rg.GetPassData<DeferredPassData, GBufferPassData>();
+        rg.AddDependency<DeferredPassData, DrawTerrainPassData>();
+        rg.AddDependency<DeferredPassData, RenderGrassData>();
 
-        passData->albedoRoughnessTexture = grassData->albedoRoughnessTexture;
-        passData->normalMetallicTexture = grassData->normalMetallicTexture;
-        passData->emissiveTexture = grassData->emissiveTexture;
-        passData->depthTexture = grassData->depthTexture;
+        passData->albedoRoughnessTexture = gBufferData->albedoRoughnessTexture;
+        passData->normalMetallicTexture = gBufferData->normalMetallicTexture;
+        passData->emissiveTexture = gBufferData->emissiveTexture;
+        passData->depthTexture = gBufferData->depthTexture;
 
         if (meshShaderPath)
             m_meshShaderCulling.AddGeometryPass(renderer, rg);

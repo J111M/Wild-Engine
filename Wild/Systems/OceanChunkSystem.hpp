@@ -25,12 +25,16 @@ namespace Wild
 
         void ClearChunks();
 
+        // False once its entity was deleted in the editor
+        bool IsValid() const { return engine.GetECS()->GetRegistry().valid(m_chunkSystemEntity); }
+
         const std::vector<OceanChunk> GetOceanChunks() const { return m_chunks; }
 
       private:
         bool IsChunkInsideFrustum(const BoundingFrustum& frustum, const OceanChunk& chunk);
 
         void CreateChunk(const glm::vec2& coord);
+        void DestroyChunk(Entity entity);
 
         float m_chunkSize;
         int m_viewRange;

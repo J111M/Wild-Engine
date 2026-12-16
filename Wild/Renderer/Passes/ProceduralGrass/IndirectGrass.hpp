@@ -117,13 +117,13 @@ namespace Wild
     class IndirectGrass : public RenderFeature
     {
       public:
-        IndirectGrass();
-        ~IndirectGrass() {};
-
         virtual void Add(Renderer& renderer, RenderGraph& rg) override;
         virtual void Update(const float dt) override;
 
       private:
+        void CreateResources();
+        void ReleaseResources();
+
         void AddComputePerBladeDataPass(Renderer& renderer, RenderGraph& rg);
 
         // Clear counter pass resets the instance count buffer to 0
@@ -156,7 +156,7 @@ namespace Wild
 
         // Data for grass render pass
         GrassRootConstants m_rc{};
-        Entity m_chunkEntity;
+        Entity m_chunkEntity = entt::null;
         float m_accumulatedTime{};
         std::shared_ptr<GPUBuffer> m_windDataBuffer[BACK_BUFFER_COUNT];
 
@@ -170,5 +170,6 @@ namespace Wild
         uint32_t m_lodAmount = 3;
 
         bool m_grassPassEnabled = false;
+        bool m_hasResources = false;
     };
 } // namespace Wild

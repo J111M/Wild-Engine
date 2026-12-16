@@ -1,5 +1,7 @@
 #include "Systems/OceanChunkSystem.hpp"
 
+#include <algorithm>
+
 namespace Wild
 {
     OceanChunkSystem::OceanChunkSystem(float chunkSize, int viewRange, float yLevel)
@@ -10,7 +12,11 @@ namespace Wild
         transform.Name = "Ocean chunk system";
     }
 
-    OceanChunkSystem::~OceanChunkSystem() { ClearChunks(); }
+    OceanChunkSystem::~OceanChunkSystem()
+    {
+        ClearChunks();
+        if (IsValid()) engine.GetECS()->DestroyEntity(m_chunkSystemEntity);
+    }
 
     bool OceanChunkSystem::IsChunkInsideFrustum(const BoundingFrustum& frustum, const OceanChunk& chunk)
     {
@@ -48,9 +54,27 @@ namespace Wild
         m_chunks.push_back(chunk);
     }
 
+    void OceanChunkSystem::DestroyChunk(Entity entity)
+    {
+        auto& registry = engine.GetECS()->GetRegistry();
+        if (!registry.valid(entity)) return;
+
+        // Detach first, the chunk system would keep the destroyed entity as a child
+        auto& transform = registry.get<Transform>(entity);
+        if (registry.valid(transform.GetParent())) transform.SetParent(entt::null);
+        registry.destroy(entity);
+    }
+
     void OceanChunkSystem::Update(const glm::vec3& cameraPos, const BoundingFrustum& frustum, bool updateFrustum)
     {
         glm::vec2 centerCoord = glm::vec2(std::floor(cameraPos.x / m_chunkSize), std::floor(cameraPos.z / m_chunkSize));
+
+        // Chunks can be deleted in the editor
+        auto& registry = engine.GetECS()->GetRegistry();
+        m_chunks.erase(std::remove_if(m_chunks.begin(),
+                                      m_chunks.end(),
+                                      [&](const OceanChunk& chunk) { return !registry.valid(chunk.entity); }),
+                       m_chunks.end());
 
         glm::vec2 cameraXZ = glm::vec2(cameraPos.x, cameraPos.z);
         for (auto& chunk : m_chunks)
@@ -92,7 +116,7 @@ namespace Wild
         {
             if (desired.find(it->coord) == desired.end())
             {
-                engine.GetECS()->DestroyEntity(it->entity);
+                DestroyChunk(it->entity);
                 it = m_chunks.erase(it);
             }
             else
@@ -113,7 +137,7 @@ namespace Wild
     {
         for (auto& chunk : m_chunks)
         {
-            engine.GetECS()->DestroyEntity(chunk.entity);
+            DestroyChunk(chunk.entity);
         }
         m_chunks.clear();
     }

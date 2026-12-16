@@ -1,10 +1,14 @@
 #include "Renderer/Passes/ProceduralTerrainPass.hpp"
 #include "Editor/SettingsUI.hpp"
-#include "Renderer/Passes/GrassPass.hpp"
+#include "Renderer/Passes/GBufferPass.hpp"
+
+#include "Systems/SceneManager.hpp"
+
+#include <algorithm>
 
 namespace Wild
 {
-    ProceduralTerrainPass::ProceduralTerrainPass()
+    void ProceduralTerrainPass::CreateResources()
     {
         GenerateTerrainPlane(64);
 
@@ -56,11 +60,46 @@ namespace Wild
         m_terrainTexturesView.noiseBlendTexture = noiseBlendTexture->GetSrv()->BindlessView();
 
         m_terrainTexturesCbv->Allocate(&m_terrainTexturesView, sizeof(m_terrainTexturesView));
+
+        m_shouldGenerateChunks = true;
+        m_hasResources = true;
+    }
+
+    void ProceduralTerrainPass::ReleaseResources()
+    {
+        // The entities own the height maps
+        for (const Entity chunk : m_terrainChunks)
+            DestroyEntityRecursive(engine.GetECS()->GetRegistry(), chunk);
+        m_terrainChunks.clear();
+
+        for (auto* texture : {&grassTexture,
+                              &grassNormalTexture,
+                              &grassRoughTexture,
+                              &grassAOTexture,
+                              &sandTexture,
+                              &sandNormalTexture,
+                              &sandRoughTexture,
+                              &sandAOTexture,
+                              &rockTexture,
+                              &rockNormalTexture,
+                              &rockRoughTexture,
+                              &rockAOTexture,
+                              &noiseBlendTexture})
+            texture->reset();
+
+        m_terrainTexturesCbv.reset();
+        m_terrainVertices.reset();
+        m_terrainIndices.reset();
+
+        m_hasResources = false;
     }
 
     void ProceduralTerrainPass::Update(const float dt)
     {
         engine.GetImGui()->SetRenderSettings("Terrain", 7, [this]() {
+            SettingsUI::Checkbox("Enable PCG Terrain", &m_pcgPassEnabled);
+
+            SettingsUI::BeginDisabled(!m_pcgPassEnabled);
             SettingsUI::SliderFloat("Amplitude", &m_grc.amplitude, 0.01f, 1.0f);
             SettingsUI::SliderFloat("Frequency", &m_grc.frequency, 0.001f, 0.1f);
             SettingsUI::SliderFloat("Amplitude Scalar", &m_grc.amplitudeScalar, 0.01f, 1.0f);
@@ -86,7 +125,23 @@ namespace Wild
             if (SettingsUI::Button("Generate New Terrain")) { m_shouldGenerateChunks = true; }
 
             SettingsUI::Checkbox("Repeat Generation", &m_keepGeneratingTerrain);
+            SettingsUI::EndDisabled();
         });
+
+        // Deleting the chunks in the Outliner turns the pass off
+        if (m_hasResources)
+        {
+            auto& registry = engine.GetECS()->GetRegistry();
+            m_terrainChunks.erase(std::remove_if(m_terrainChunks.begin(),
+                                                 m_terrainChunks.end(),
+                                                 [&](Entity chunk) { return !registry.valid(chunk); }),
+                                  m_terrainChunks.end());
+            if (m_terrainChunks.empty()) m_pcgPassEnabled = false;
+        }
+
+        if (m_pcgPassEnabled && !m_hasResources) CreateResources();
+        if (!m_pcgPassEnabled && m_hasResources) ReleaseResources();
+        if (!m_pcgPassEnabled) return;
 
         // These must run while the section is collapsed or filtered out too
         m_drc.waterLevel = m_grc.waterLevel;
@@ -95,6 +150,8 @@ namespace Wild
 
     void ProceduralTerrainPass::Add(Renderer& renderer, RenderGraph& rg)
     {
+        if (!m_pcgPassEnabled) return;
+
         GenerateTerrainPass(renderer, rg);
         DrawTerrainPass(renderer, rg);
     }
@@ -115,7 +172,7 @@ namespace Wild
                     const uint32_t texWidth = 512;
                     const uint32_t texHeight = 512;
 
-                    if (tempChunkID == 0)
+                    if (m_terrainChunks.empty())
                     {
                         TextureDesc desc{};
                         desc.width = texWidth;
@@ -130,7 +187,7 @@ namespace Wild
                             {
                                 Entity chunkEntity = engine.GetECS()->CreateEntity();
                                 auto& transform =
-                                    engine.GetECS()->AddComponent<Transform>(chunkEntity, glm::vec3(0, 0, 0), m_chunkEntity);
+                                    engine.GetECS()->AddComponent<Transform>(chunkEntity, glm::vec3(0, 0, 0), chunkEntity);
                                 transform.SetPosition(glm::vec3(x * 128, 0, y * 128));
                                 transform.Name = "Terrain Chunk " + std::to_string(x) + "," + std::to_string(y);
 
@@ -142,8 +199,6 @@ namespace Wild
                                 m_terrainChunks.emplace_back(chunkEntity);
                             }
                         }
-
-                        tempChunkID++;
                     }
 
                     PipelineStateSettings computeSettings{};
@@ -194,60 +249,18 @@ namespace Wild
     void ProceduralTerrainPass::DrawTerrainPass(Renderer& renderer, RenderGraph& rg)
     {
         auto* passData = rg.AllocatePassData<DrawTerrainPassData>();
-        auto* heightMapData = rg.GetPassData<DrawTerrainPassData, GenerateTerrainPassData>();
+        auto* gBufferData = rg.GetPassData<DrawTerrainPassData, GBufferPassData>();
+        rg.AddDependency<DrawTerrainPassData, GenerateTerrainPassData>();
 
-        // Albedo
-        {
-            TextureDesc desc;
-            desc.width = engine.GetGfxContext()->GetWidth();
-            desc.height = engine.GetGfxContext()->GetHeight();
-            desc.format = DXGI_FORMAT_R8G8B8A8_UNORM;
-            desc.name = "Albedo render target";
-            desc.usage = TextureDesc::gpuOnly;
-            desc.flag = static_cast<TextureDesc::ViewFlag>(TextureDesc::renderTarget | TextureDesc::shaderResource);
-            passData->albedoRoughnessTexture = rg.CreateTransientTexture("AlbedoRoughnessTexture", desc);
-        }
-
-        // Normals
-        {
-            TextureDesc desc;
-            desc.width = engine.GetGfxContext()->GetWidth();
-            desc.height = engine.GetGfxContext()->GetHeight();
-            desc.format = DXGI_FORMAT_R16G16B16A16_UNORM;
-            desc.name = "Normal render target";
-            desc.usage = TextureDesc::gpuOnly;
-            desc.flag = static_cast<TextureDesc::ViewFlag>(TextureDesc::renderTarget | TextureDesc::shaderResource);
-            passData->normalMetallicTexture = rg.CreateTransientTexture("NormalMetallicTexture", desc);
-        }
-
-        // emissive
-        {
-            TextureDesc desc;
-            desc.width = engine.GetGfxContext()->GetWidth();
-            desc.height = engine.GetGfxContext()->GetHeight();
-            desc.format = DXGI_FORMAT_R8G8B8A8_UNORM;
-            desc.name = "Emissive render target";
-            desc.usage = TextureDesc::gpuOnly;
-            desc.flag = static_cast<TextureDesc::ViewFlag>(TextureDesc::renderTarget | TextureDesc::shaderResource);
-            passData->emissiveTexture = rg.CreateTransientTexture("EmissiveTexture", desc);
-        }
-
-        // DepthStencil
-        {
-            TextureDesc desc;
-            desc.width = engine.GetGfxContext()->GetWidth();
-            desc.height = engine.GetGfxContext()->GetHeight();
-            desc.name = "DepthStencil Texture";
-            desc.usage = TextureDesc::gpuOnly;
-            desc.flag = static_cast<TextureDesc::ViewFlag>(
-                TextureDesc::depthStencil | TextureDesc::shaderResource); // Automatically uses depth stencil format
-            passData->depthTexture = rg.CreateTransientTexture("DepthStencil", desc);
-        }
+        passData->albedoRoughnessTexture = gBufferData->albedoRoughnessTexture;
+        passData->normalMetallicTexture = gBufferData->normalMetallicTexture;
+        passData->emissiveTexture = gBufferData->emissiveTexture;
+        passData->depthTexture = gBufferData->depthTexture;
 
         rg.AddPass<DrawTerrainPassData>(
             "Draw procedural terrain pass",
             PassType::Graphics,
-            [&renderer, heightMapData, this](DrawTerrainPassData& passData, CommandList& list) {
+            [&renderer, this](DrawTerrainPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
                 settings.shaderState.vertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DrawTerrainVert.slang");
                 settings.shaderState.fragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/DrawTerrainFrag.slang");
@@ -300,34 +313,30 @@ namespace Wild
                 auto& pipeline =
                     renderer.GetOrCreatePipeline("Draw terrain chunks pass", PipelineStateType::Graphics, settings, uniforms);
 
-                // Always begin the pass so the G-buffer and depth get cleared, later passes store into these targets
                 list.SetPipelineState(pipeline);
                 list.BeginRender({passData.albedoRoughnessTexture, passData.normalMetallicTexture, passData.emissiveTexture},
-                                 {ClearOperation::Clear, ClearOperation::Clear, ClearOperation::Clear},
+                                 {ClearOperation::Store, ClearOperation::Store, ClearOperation::Store},
                                  passData.depthTexture,
-                                 DSClearOperation::DepthClear);
+                                 DSClearOperation::Store);
 
-                if (m_pcgPassEnabled)
+                // Rendering
+                auto ecs = engine.GetECS();
+
+                for (auto [entity, chunk, transform] : ecs->GetRegistry().view<TerrainChunk, Transform>().each())
                 {
-                    // Rendering
-                    auto ecs = engine.GetECS();
+                    m_drc.worldMatix = transform.GetWorldMatrix();
+                    m_drc.invModel = glm::transpose(glm::inverse(glm::mat3(transform.GetWorldMatrix())));
 
-                    for (auto [entity, chunk, transform] : ecs->GetRegistry().view<TerrainChunk, Transform>().each())
-                    {
-                        m_drc.worldMatix = transform.GetWorldMatrix();
-                        m_drc.invModel = glm::transpose(glm::inverse(glm::mat3(transform.GetWorldMatrix())));
+                    m_drc.heightMapView = chunk.heightMap->GetSrv()->BindlessView();
 
-                        m_drc.heightMapView = chunk.heightMap->GetSrv()->BindlessView();
+                    list.SetRootConstant<DrawTerrainRootConstants>(0, m_drc);
+                    list.SetConstantBufferView(1, m_terrainTexturesCbv.get());
+                    list.SetConstantBufferView(2, GetSceneDataAddress());
+                    list.SetBindlessHeap(3);
 
-                        list.SetRootConstant<DrawTerrainRootConstants>(0, m_drc);
-                        list.SetConstantBufferView(1, m_terrainTexturesCbv.get());
-                        list.SetConstantBufferView(2, GetSceneDataAddress());
-                        list.SetBindlessHeap(3);
-
-                        list.GetList()->IASetVertexBuffers(0, 1, &m_terrainVertices->GetVBView()->View());
-                        list.GetList()->IASetIndexBuffer(&m_terrainIndices->GetIBView()->View());
-                        list.GetList()->DrawIndexedInstanced(m_drawCount, 1, 0, 0, 0);
-                    }
+                    list.GetList()->IASetVertexBuffers(0, 1, &m_terrainVertices->GetVBView()->View());
+                    list.GetList()->IASetIndexBuffer(&m_terrainIndices->GetIBView()->View());
+                    list.GetList()->DrawIndexedInstanced(m_drawCount, 1, 0, 0, 0);
                 }
 
                 list.EndRender();

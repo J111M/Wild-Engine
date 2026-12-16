@@ -1,6 +1,7 @@
 #include "Renderer/Passes/SkyboxPass.hpp"
 #include "Editor/SettingsUI.hpp"
 #include "Renderer/Passes/OceanPass.hpp"
+#include "Renderer/Passes/PbrPass.hpp"
 #include "Renderer/Resources/LightTypes.hpp"
 
 namespace Wild
@@ -80,10 +81,11 @@ namespace Wild
     void SkyboxPass::AddSkyboxPass(Renderer& renderer, RenderGraph& rg)
     {
         auto* passData = rg.AllocatePassData<SkyboxPassData>();
-        auto* oceanPassData = rg.GetPassData<SkyboxPassData, OceanPassData>();
+        auto* pbrData = rg.GetPassData<SkyboxPassData, PbrPassData>();
+        rg.AddDependency<SkyboxPassData, OceanPassData>();
 
-        passData->finalTexture = oceanPassData->finalTexture;
-        passData->depthTexture = oceanPassData->depthTexture;
+        passData->finalTexture = pbrData->finalTexture;
+        passData->depthTexture = pbrData->depthTexture;
 
         rg.AddPass<SkyboxPassData>(
             "Skybox pass", PassType::Graphics, [&renderer, this](const SkyboxPassData& passData, CommandList& list) {
