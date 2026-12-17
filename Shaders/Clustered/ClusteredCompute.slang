@@ -1,18 +1,5 @@
 #include "../Helper/SceneData.slang"
-
-// Mirrors the cluster constants and Cluster struct in Wild/Renderer/Passes/ClusteredLightPass.hpp, keep both in sync.
-#define CLUSTER_GRID_X 12
-#define CLUSTER_GRID_Y 12
-#define CLUSTER_GRID_Z 24
-#define MAX_LIGHTS_PER_CLUSTER 100
-
-struct Cluster
-{
-    float4 minPoint; // View space AABB
-    float4 maxPoint;
-    uint count;
-    uint lightIndices[MAX_LIGHTS_PER_CLUSTER];
-};
+#include "ClusterData.slang"
 
 cbuffer RootConstants : register(b0)
 {
@@ -51,7 +38,7 @@ void main(uint3 id: SV_DispatchThreadID)
 {
     if (any(id >= uint3(CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z))) return;
 
-    uint clusterIndex = id.x + id.y * CLUSTER_GRID_X + id.z * CLUSTER_GRID_X * CLUSTER_GRID_Y;
+    uint clusterIndex = GetClusterIndex(id);
     float2 tileSize = screenDimensions / float2(CLUSTER_GRID_X, CLUSTER_GRID_Y);
 
     // Tile corners on the near plane in view space
@@ -63,6 +50,9 @@ void main(uint3 id: SV_DispatchThreadID)
     float zFar = sceneCamera.nearFarFovAspect.y;
     float planeNear = zNear * pow(zFar / zNear, id.z / float(CLUSTER_GRID_Z));
     float planeFar = zNear * pow(zFar / zNear, (id.z + 1) / float(CLUSTER_GRID_Z));
+
+    // Pixels past zFar use the last slice, so it has to contain everything behind it as well
+    if (id.z == CLUSTER_GRID_Z - 1) planeFar = 1000000.0;
 
     // Rays from the eye through the tile corners, cut at the slice's near and far planes
     float3 eye = float3(0.0, 0.0, 0.0);

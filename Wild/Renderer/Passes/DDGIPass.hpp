@@ -57,6 +57,8 @@ namespace Wild
         uint32_t probeDataView{INVALID_HEAP_INDEX};
 
         float emissiveIntensity{1.0f};
+
+        float lightCutoff{POINT_LIGHT_CUTOFF};
     };
 
     struct DDGIUpdateConstants

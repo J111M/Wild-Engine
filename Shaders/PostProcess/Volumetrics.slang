@@ -1,6 +1,8 @@
 #include "../Helper/Common.slang"
 #include "../Helper/SceneData.slang"
 #include "../ShadowInc.slang"
+#include "../Clustered/ClusterData.slang"
+#include "../Clustered/PointLightData.slang"
 #include "Formula.slang"
 
 cbuffer RootConsant : register(b0)
@@ -10,7 +12,7 @@ cbuffer RootConsant : register(b0)
     uint srcTextureView;
     uint depthView;
     uint irradianceView;
-    uint numOfPointLights;
+    float lightCutoff; // Radiance below which a point light no longer contributes
 
     float stepCount;
     float stepSize;
@@ -35,17 +37,7 @@ cbuffer RootConsant : register(b0)
 
 ConstantBuffer<SceneCameraData> sceneCamera : register(b1);
 
-struct PointLight
-{
-    float4 colorIntensity; // rgb = color, w = intensity
-    float4 lightPosition;
-};
-
-#define MAX_POINT_LIGHTS 15
-
-cbuffer PointLightData : register(b2) { PointLight pointLights[MAX_POINT_LIGHTS]; }
-
-cbuffer shadowMapBuffer : register(b3)
+cbuffer shadowMapBuffer : register(b2)
 {
     float4 lightDirectionIntensity;
     ColumnMajor lightSpaceViewProj[SHADOWMAP_CASCADES]; // When using an array it forces it to row major automatically ! might not
@@ -59,6 +51,9 @@ RWTexture2D<float4> outputTexture : register(u0);
 Texture2D textures[4096] : register(t0, space0);
 TextureCube textureCubes[4096] : register(t0, space1);
 Texture3D textures3D[4096] : register(t0, space2);
+
+StructuredBuffer<PointLight> pointLights : register(t0, space3);
+StructuredBuffer<Cluster> clusters : register(t0, space4);
 
 SamplerState pointSampler : register(s0);
 SamplerComparisonState shadowSampler : register(s1);
@@ -115,7 +110,7 @@ float ShadowCalculation(float3 marchPosition)
 
     // Shadow bias
     float bias = biasValue / cascadeSplitDepthRange[layer];
-    float shadow = textures[shadowMapView[layer]].SampleCmpLevelZero(shadowSampler, projCoords.xy, currentDepth - bias);
+    float shadow = textures[NonUniformResourceIndex(shadowMapView[layer])].SampleCmpLevelZero(shadowSampler, projCoords.xy, currentDepth - bias);
 
     return shadow;
 }
@@ -209,9 +204,16 @@ void main(uint3 id: SV_DispatchThreadID)
         if (transmittance < 0.01f) break;
 
         float3 inScatter = float3(0.0f);
-        for (uint plIndex = 0; plIndex < numOfPointLights; plIndex++)
+
+        // Only the lights that were assigned to the cluster this step is in
+        float viewDepth = mul(sceneCamera.view, float4(marchPosition, 1.0f)).z;
+        uint clusterIndex = GetClusterIndex(
+            float2(coords) + 0.5, viewDepth, textureSize, sceneCamera.nearFarFovAspect.x, sceneCamera.nearFarFovAspect.y);
+        uint lightCount = clusters[clusterIndex].count;
+
+        for (uint plIndex = 0; plIndex < lightCount; plIndex++)
         {
-            PointLight pointLight = pointLights[plIndex];
+            PointLight pointLight = pointLights[clusters[clusterIndex].lightIndices[plIndex]];
 
             float3 lightToMarchPos = marchPosition - pointLight.lightPosition.xyz;
             float lightDistance = length(lightToMarchPos);
@@ -219,10 +221,9 @@ void main(uint3 id: SV_DispatchThreadID)
             float3 lightDirection = -normalize(lightToMarchPos);
 
             // In Scattering
-            float phi = pointLight.colorIntensity.a; // Light intensity
-            float denom = 4.0 * PI * lightDistance * lightDistance;
-            float3 lightIn = BeersLaw(sigmaA, lightDistance) * pointLight.colorIntensity.rgb * 1.0f * phi /
-                denom; // TODO apply point light shadows
+            float attenuation = GetLightAttenuation(pointLight, lightDistance, lightCutoff) / (4.0 * PI);
+            float3 lightIn = BeersLaw(sigmaA, lightDistance) * pointLight.colorIntensity.rgb *
+                attenuation; // TODO apply point light shadows
 
             inScatter += lightIn * sigmaS * scatteringColor.rgb * PhaseFunctionSchlick(normalize(lightToMarchPos), worldToCamera);
         }

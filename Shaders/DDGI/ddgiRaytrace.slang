@@ -3,6 +3,8 @@ import DDGI.DDGIProbeData;
 import DDGI.DDGITraceConstants;
 import DDGI.DDGISampling;
 
+#include "../Clustered/PointLightData.slang"
+
 struct RayPayload {
     float3 radiance;
     float hitDistance;
@@ -11,15 +13,6 @@ struct RayPayload {
 struct ShadowPayload {
     int occluded;
 };
-
-struct PointLight {
-    float4 colorIntensity; // rgb = color, w = intensity
-    float4 lightPosition;
-};
-
-#define MAX_POINT_LIGHTS 15
-
-cbuffer PointLightData : register(b1) { PointLight pointLights[MAX_POINT_LIGHTS]; }
 
 RaytracingAccelerationStructure tlas : register(t0);
 
@@ -44,6 +37,8 @@ struct MeshInstanceInfo {
 };
 
 StructuredBuffer<MeshInstanceInfo> meshTable : register(t1, space0);
+
+StructuredBuffer<PointLight> pointLights : register(t2, space0);
 
 StructuredBuffer<float4> probeIrradiance : register(t3, space0);
 
@@ -200,11 +195,16 @@ void ClosestHit(inout RayPayload payload, BuiltInTriangleIntersectionAttributes 
         }
     }
 
-    uint lightCount = min(numPointLights, MAX_POINT_LIGHTS);
-    for (uint i = 0; i < lightCount; i++) {
-        float3 toLight = pointLights[i].lightPosition.xyz - shadowOrigin;
+    for (uint i = 0; i < numPointLights; i++) {
+        PointLight light = pointLights[i];
+
+        float3 toLight = light.lightPosition.xyz - shadowOrigin;
         float lightDistance = length(toLight);
         if (lightDistance <= 1e-4f) continue;
+
+        // Out of range, the shadow ray is the expensive part so skip it
+        float attenuation = GetLightAttenuation(light, lightDistance, lightCutoff);
+        if (attenuation <= 0.0) continue;
 
         float3 L = toLight / lightDistance;
 
@@ -213,8 +213,7 @@ void ClosestHit(inout RayPayload payload, BuiltInTriangleIntersectionAttributes 
 
         if (!TraceShadowRay(shadowOrigin, L, lightDistance)) continue;
 
-        float attenuation = pointLights[i].colorIntensity.w / (lightDistance * lightDistance);
-        radiance += diffuse * NdotL * pointLights[i].colorIntensity.rgb * attenuation;
+        radiance += diffuse * NdotL * light.colorIntensity.rgb * attenuation;
     }
 
     radiance += DiffuseBRDF(min(albedo, float3(0.9f))) *

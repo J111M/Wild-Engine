@@ -383,7 +383,7 @@ namespace Wild
                 bindlessHeap.ranges.emplace_back(cubeTexRange);
                 uniforms.emplace_back(bindlessHeap);
 
-                Uniform pointLightBuffer{1, 0, RootParams::RootResourceType::ConstantBufferView};
+                Uniform pointLightBuffer{2, 0, RootParams::RootResourceType::ShaderResourceView};
                 uniforms.emplace_back(pointLightBuffer);
 
                 Uniform staticSampler{0, 0, RootParams::RootResourceType::StaticSampler};
@@ -407,7 +407,7 @@ namespace Wild
                 list.SetShaderResourceView(3, probeSystem->GetProbeIrradianceBuffer().get());
                 list.SetUnorderedAccessView(4, probeSystem->GetProbeRayDataBuffer().get());
                 list.SetBindlessHeap(5);
-                list.SetConstantBufferView(6, lightSystem.GetPointLightBuffer().get());
+                list.SetShaderResourceView(6, lightSystem.GetPointLightBuffer().get());
 
                 list.Dispatch(m_raysPerProbe,
                               probeSystem->GetProbesPerCascade(),

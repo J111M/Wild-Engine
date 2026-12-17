@@ -79,7 +79,7 @@ namespace Wild
         // Written first so every Update and pass of this frame sees the same camera data
         if (!m_sceneData->Update(SceneCameraData::FromCamera(engine.GetCamera()), gfxContext->GetBackBufferIndex())) return;
 
-        m_systemManager.GetSystem<LightSystem>().Update();
+        m_systemManager.GetSystem<LightSystem>().Update(deltaTime);
 
         for (auto& feature : m_renderFeatures)
         {

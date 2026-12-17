@@ -15,7 +15,6 @@ namespace Wild
         Texture* finalTexture;
         Texture* depthTexture;
         std::shared_ptr<GPUBuffer> pointlights;
-        uint32_t numOfPointLights{};
     };
 
     struct PBRData
@@ -23,7 +22,8 @@ namespace Wild
         glm::vec4 lightDirectionIntensity = glm::vec4(-0.3, 14.0, -2.5, 1.0f);
         glm::vec4 lightColorIntensity = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
         uint32_t viewMode = 0;
-        uint32_t numOfPointLights{};
+        float lightCutoff = POINT_LIGHT_CUTOFF;
+        glm::vec2 screenDimensions{};
     };
 
     struct EnvironmentData

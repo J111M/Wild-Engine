@@ -8,4 +8,6 @@ cbuffer DDGITraceConstants : register(b0) {
 
     uint probeDataView;
     float emissiveIntensity;
+
+    float lightCutoff; // Radiance below which a point light no longer contributes
 };

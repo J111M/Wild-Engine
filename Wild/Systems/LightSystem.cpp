@@ -16,8 +16,21 @@ namespace Wild
             buffer = std::make_shared<GPUBuffer>(desc);
     }
 
-    void LightSystem::Update()
+    void LightSystem::MoveLights(const float dt)
     {
+        auto movingLights = engine.GetECS()->GetRegistry().view<LightMovement, Transform>();
+
+        for (auto [entity, movement, transform] : movingLights.each())
+        {
+            movement.time += dt;
+            transform.SetPosition(movement.center + movement.range * glm::sin(movement.speed * movement.time + movement.phase));
+        }
+    }
+
+    void LightSystem::Update(const float dt)
+    {
+        MoveLights(dt);
+
         auto ecs = engine.GetECS();
 
         std::vector<PointLight> lightData;

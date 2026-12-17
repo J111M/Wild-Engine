@@ -2,6 +2,7 @@
 
 #include "Renderer/RenderGraph/RenderGraph.hpp"
 #include "Renderer/Renderer.hpp"
+#include "Renderer/Resources/LightTypes.hpp"
 
 namespace Wild
 {
@@ -37,7 +38,7 @@ namespace Wild
         uint32_t srcTextureView{};
         uint32_t depthView{};
         uint32_t irradianceView{};
-        uint32_t numOfPointLights{};
+        float lightCutoff = POINT_LIGHT_CUTOFF;
 
         float stepCount = 64;
         float stepSize = 0.5f;

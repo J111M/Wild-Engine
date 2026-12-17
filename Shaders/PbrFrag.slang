@@ -2,6 +2,8 @@
 #include "Helper/SceneData.slang"
 #include "Helper/PbrFormulas.slang"
 #include "ShadowInc.slang"
+#include "Clustered/ClusterData.slang"
+#include "Clustered/PointLightData.slang"
 
 import DDGI.DDGIProbeData;
 import DDGI.DDGISampling;
@@ -24,7 +26,8 @@ cbuffer PbrData : register(b2)
     float4 lightDirection;
     float4 lightColorIntensity;
     uint debugViewMode;
-    uint numPointLights;
+    float lightCutoff; // Radiance below which a point light no longer contributes
+    float2 screenDimensions;
 }
 
 cbuffer envData : register(b3)
@@ -34,17 +37,7 @@ cbuffer envData : register(b3)
     uint brdfView;
 }
 
-struct PointLight
-{
-    float4 colorIntensity; // rgb = color, w = intensity
-    float4 lightPosition;
-};
-
-#define MAX_POINT_LIGHTS 15
-
-cbuffer PointLightData : register(b4) { PointLight pointLights[MAX_POINT_LIGHTS]; }
-
-cbuffer shadowMapBuffer : register(b5)
+cbuffer shadowMapBuffer : register(b4)
 {
     float4 lightDirectionIntensity;
     ColumnMajor lightSpaceViewProj[SHADOWMAP_CASCADES];
@@ -56,6 +49,9 @@ Texture2D textures[4096] : register(t0, space0);
 TextureCube cubeTextures[4096] : register(t0, space1);
 
 StructuredBuffer<float4> probeIrradiance : register(t0, space2);
+
+StructuredBuffer<PointLight> pointLights : register(t0, space3);
+StructuredBuffer<Cluster> clusters : register(t0, space4);
 
 SamplerState pointSampler : register(s0);
 SamplerComparisonState shadowSampler : register(s1);
@@ -111,7 +107,7 @@ float ShadowCalculation(float3 worldSpaceFragPosition, float3 normal, out int sh
     float bias = max((biasValue / depthRange) * (1.0 - dot(normal, -normalize(lightDirectionIntensity.xyz))), 0.005 / depthRange);
 
     float shadow = 0.0f;
-    texture2D shadowMap = textures[shadowMapView[layer]];
+    texture2D shadowMap = textures[NonUniformResourceIndex(shadowMapView[layer])];
 
     uint2 textureSize = uint2(0, 0);
     shadowMap.GetDimensions(textureSize.x, textureSize.y);
@@ -181,18 +177,25 @@ float4 main(VSOutput input) : SV_TARGET0
                 lightColorIntensity.a;
 
     float3 pointLo = float3(0, 0, 0);
-    // Point lights
-    for (uint i = 0; i < numPointLights; i++)
+    // Point lights, only the ones that were assigned to the cluster this pixel is in
+    float viewDepth = mul(sceneCamera.view, float4(positionWS, 1.0f)).z;
+
+    // Get cluster index depending on cell
+    uint clusterIndex = GetClusterIndex(
+        input.position.xy, viewDepth, screenDimensions, sceneCamera.nearFarFovAspect.x, sceneCamera.nearFarFovAspect.y);
+    uint lightCount = clusters[clusterIndex].count;
+
+    for (uint i = 0; i < lightCount; i++)
     {
-        float3 pL = pointLights[i].lightPosition.xyz - positionWS;
+        PointLight light = pointLights[clusters[clusterIndex].lightIndices[i]];
+
+        float3 pL = light.lightPosition.xyz - positionWS;
         float distance = length(pL);
         pL = normalize(pL);
 
-        float3 plColor = pointLights[i].colorIntensity.rgb;
-        float plIntensity = pointLights[i].colorIntensity.w;
-        float attenuation = plIntensity / (distance * distance);
+        float attenuation = GetLightAttenuation(light, distance, lightCutoff);
 
-        pointLo += EvaluateDirectBRDF(N, V, pL, albedo.rgb, F0, roughness, metallic) * plColor * attenuation;
+        pointLo += EvaluateDirectBRDF(N, V, pL, albedo.rgb, F0, roughness, metallic) * light.colorIntensity.rgb * attenuation;
     }
 
     float3 ddgiIrradiance = float3(0.0f, 0.0f, 0.0f);
@@ -301,6 +304,17 @@ float4 main(VSOutput input) : SV_TARGET0
         return float4(ddgiIrradiance, 1.0f);
     case 6:
         return float4(float3(positionNDC.z), 1.0f);
+    case 7:
+    {
+        // Red means a full cluster
+        if (lightCount >= MAX_LIGHTS_PER_CLUSTER) return float4(1.0f, 0.0f, 0.0f, 1.0f);
+
+        // Black is no lights, then blue to green to yellow for more lights
+        float heat = saturate(lightCount / 16.0f);
+        float3 heatColor = heat < 0.5f ? lerp(float3(0.0f, 0.1f, 1.0f), float3(0.0f, 1.0f, 0.1f), heat * 2.0f)
+                                       : lerp(float3(0.0f, 1.0f, 0.1f), float3(1.0f, 1.0f, 0.0f), heat * 2.0f - 1.0f);
+        return float4(lightCount > 0 ? heatColor : float3(0.0f), 1.0f);
+    }
     }
 
     return float4(color, 1.0f);

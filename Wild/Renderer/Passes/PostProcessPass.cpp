@@ -125,6 +125,7 @@ namespace Wild
         auto* passData = rg.AllocatePassData<VolumetricPassData>();
         auto* skyboxData = rg.GetPassData<VolumetricPassData, SkyboxPassData>();
         auto* pbrData = rg.GetPassData<VolumetricPassData, PbrPassData>();
+        auto* lightAssignmentData = rg.GetPassData<VolumetricPassData, LightAssignmentPassData>();
         auto* shadowData = rg.GetPassData<VolumetricPassData, CsmPassData>();
         auto* volumetricNoise = rg.GetPassData<VolumetricPassData, VolumetricNoisePassData>();
 
@@ -144,7 +145,7 @@ namespace Wild
         rg.AddPass<VolumetricPassData>(
             "Volumetrics pass",
             PassType::Compute,
-            [&renderer, skyboxData, pbrData, shadowData, volumetricNoise, this](VolumetricPassData& passData, CommandList& list) {
+            [&renderer, skyboxData, pbrData, lightAssignmentData, shadowData, volumetricNoise, this](VolumetricPassData& passData, CommandList& list) {
                 if (m_enabledVolumetricFog)
                 {
                     passData.finalTexture->Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -162,7 +163,7 @@ namespace Wild
                         engine.GetShaderTracker()->GetOrCreateShader("Shaders/PostProcess/Volumetrics.slang");
 
                     std::vector<Uniform> uniforms;
-                    uniforms.reserve(6);
+                    uniforms.reserve(10);
 
                     Uniform rootConstant{0, 0, RootParams::RootResourceType::Constants, sizeof(VolumetricRootConstants)};
                     uniforms.emplace_back(rootConstant);
@@ -170,10 +171,7 @@ namespace Wild
                     Uniform sceneCameraUni{1, 0, RootParams::RootResourceType::ConstantBufferView};
                     uniforms.emplace_back(sceneCameraUni);
 
-                    Uniform lightsBuffer{2, 0, RootParams::RootResourceType::ConstantBufferView};
-                    uniforms.emplace_back(lightsBuffer);
-
-                    Uniform shadowBuffer{3, 0, RootParams::RootResourceType::ConstantBufferView};
+                    Uniform shadowBuffer{2, 0, RootParams::RootResourceType::ConstantBufferView};
                     uniforms.emplace_back(shadowBuffer);
 
                     // Output render target
@@ -204,6 +202,13 @@ namespace Wild
 
                     uniforms.emplace_back(uni);
 
+                    // Point lights and the clusters that hold the light indices
+                    Uniform lightsBuffer{0, 3, RootParams::RootResourceType::ShaderResourceView};
+                    uniforms.emplace_back(lightsBuffer);
+
+                    Uniform clusterBuffer{0, 4, RootParams::RootResourceType::ShaderResourceView};
+                    uniforms.emplace_back(clusterBuffer);
+
                     Uniform pointSampler{0, 0, RootParams::RootResourceType::StaticSampler};
                     pointSampler.samplerState.filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
                     pointSampler.samplerState.addressMode = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -227,9 +232,9 @@ namespace Wild
 
                     skyboxData->finalTexture->Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                     passData.depthTexture->Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    lightAssignmentData->clusterBuffer->Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                     m_volumetricRC.srcTextureView = skyboxData->finalTexture->GetSrv()->BindlessView();
                     m_volumetricRC.depthView = passData.depthTexture->GetSrv()->BindlessView();
-                    m_volumetricRC.numOfPointLights = pbrData->numOfPointLights;
                     m_volumetricRC.noiseView = volumetricNoise->volumetricNoise->GetSrv()->BindlessView();
 
                     if (renderer.irradianceMap)
@@ -241,10 +246,11 @@ namespace Wild
 
                     list.SetRootConstant<VolumetricRootConstants>(0u, m_volumetricRC);
                     list.SetConstantBufferView(1u, GetSceneDataAddress());
-                    list.SetConstantBufferView(2u, pbrData->pointlights.get());
-                    list.SetConstantBufferView(3u, shadowData->directLightBuffer.get());
-                    list.SetUnorderedAccessView(4u, passData.finalTexture);
-                    list.SetBindlessHeap(5u);
+                    list.SetConstantBufferView(2u, shadowData->directLightBuffer.get());
+                    list.SetUnorderedAccessView(3u, passData.finalTexture);
+                    list.SetBindlessHeap(4u);
+                    list.SetShaderResourceView(5u, pbrData->pointlights.get());
+                    list.SetShaderResourceView(6u, lightAssignmentData->clusterBuffer.get());
 
                     // Thread group size of 8 to reduce occupancy
                     list.GetList()->Dispatch(

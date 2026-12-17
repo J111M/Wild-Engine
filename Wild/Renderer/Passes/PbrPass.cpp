@@ -37,10 +37,10 @@ namespace Wild
 
         auto ecs = engine.GetECS();
 
-        m_pbrData.numOfPointLights = engine.GetRenderer()->GetSystems().GetSystem<LightSystem>().GetPointLightCount();
+        m_pbrData.screenDimensions = glm::vec2(engine.GetGfxContext()->GetWidth(), engine.GetGfxContext()->GetHeight());
 
         engine.GetImGui()->SetRenderSettings("Lighting", 0, [this]() {
-            const char* debugModes[] = {"None", "Shadow Mask", "Normals", "Direct + Albedo", "IBL Instead of DDGI", "DDGI Irradiance", "Depth"};
+            const char* debugModes[] = {"None", "Shadow Mask", "Normals", "Direct + Albedo", "IBL Instead of DDGI", "DDGI Irradiance", "Depth", "Lights Per Cluster"};
 
             SettingsUI::Combo("Debug View Mode", (int*)&m_pbrData.viewMode, debugModes, IM_ARRAYSIZE(debugModes));
         });
@@ -66,10 +66,10 @@ namespace Wild
         auto* deferredData = rg.GetPassData<PbrPassData, DeferredPassData>();
         auto* shadowMapData = rg.GetPassData<PbrPassData, CsmPassData>();
         auto* ddgiData = rg.GetPassData<PbrPassData, DDGIPassData>();
+        auto* lightAssignmentData = rg.GetPassData<PbrPassData, LightAssignmentPassData>();
 
         auto& lightSystem = renderer.GetSystems().GetSystem<LightSystem>();
         passData->pointlights = lightSystem.GetPointLightBuffer();
-        passData->numOfPointLights = lightSystem.GetPointLightCount();
         passData->depthTexture = deferredData->depthTexture;
 
         // Final texture
@@ -87,7 +87,7 @@ namespace Wild
         rg.AddPass<PbrPassData>(
             "Pbr assembly pass",
             PassType::Graphics,
-            [&renderer, deferredData, shadowMapData, ddgiData, this](const PbrPassData& passData, CommandList& list) {
+            [&renderer, deferredData, shadowMapData, ddgiData, lightAssignmentData, this](const PbrPassData& passData, CommandList& list) {
                 PipelineStateSettings settings{};
                 settings.shaderState.vertexShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/PbrVert.slang");
                 settings.shaderState.fragShader = engine.GetShaderTracker()->GetOrCreateShader("Shaders/PbrFrag.slang");
@@ -114,11 +114,7 @@ namespace Wild
                 envUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
                 uniforms.emplace_back(envUni);
 
-                Uniform pointLightUni{4, 0, RootParams::RootResourceType::ConstantBufferView};
-                pointLightUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
-                uniforms.emplace_back(pointLightUni);
-
-                Uniform shadowMapUni{5, 0, RootParams::RootResourceType::ConstantBufferView};
+                Uniform shadowMapUni{4, 0, RootParams::RootResourceType::ConstantBufferView};
                 shadowMapUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
                 uniforms.emplace_back(shadowMapUni);
 
@@ -168,6 +164,15 @@ namespace Wild
                 probeIrradianceUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
                 uniforms.emplace_back(probeIrradianceUni);
 
+                // Point lights and the clusters that hold the light indices
+                Uniform pointLightUni{0, 3, RootParams::RootResourceType::ShaderResourceView};
+                pointLightUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
+                uniforms.emplace_back(pointLightUni);
+
+                Uniform clusterUni{0, 4, RootParams::RootResourceType::ShaderResourceView};
+                clusterUni.visibility = D3D12_SHADER_VISIBILITY_PIXEL;
+                uniforms.emplace_back(clusterUni);
+
                 auto& pipeline =
                     renderer.GetOrCreatePipeline("Pbr assembly pass", PipelineStateType::Graphics, settings, uniforms);
 
@@ -190,6 +195,7 @@ namespace Wild
                 deferredData->normalMetallicTexture->Transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 deferredData->emissiveTexture->Transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 deferredData->depthTexture->Transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                lightAssignmentData->clusterBuffer->Transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
                 if (ddgiData->probeDataView != INVALID_HEAP_INDEX)
                 {
@@ -215,12 +221,13 @@ namespace Wild
                 list.SetConstantBufferView(1, GetSceneDataAddress());
                 list.SetConstantBufferView(2, m_pbrDataBuffer.Get().get());
                 list.SetConstantBufferView(3, environmentData.get());
-                list.SetConstantBufferView(4, renderer.GetSystems().GetSystem<LightSystem>().GetPointLightBuffer().get());
-                list.SetConstantBufferView(5, shadowMapData->directLightBuffer.get());
-                list.SetBindlessHeap(6);
+                list.SetConstantBufferView(4, shadowMapData->directLightBuffer.get());
+                list.SetBindlessHeap(5);
 
                 auto& probeSystem = renderer.GetSystems().GetSystem<ProbeSystem>();
-                list.SetShaderResourceView(7, probeSystem.GetProbeIrradianceBuffer().get());
+                list.SetShaderResourceView(6, probeSystem.GetProbeIrradianceBuffer().get());
+                list.SetShaderResourceView(7, passData.pointlights.get());
+                list.SetShaderResourceView(8, lightAssignmentData->clusterBuffer.get());
 
                 list.GetList()->DrawInstanced(3, 1, 0, 0);
                 list.EndRender();
